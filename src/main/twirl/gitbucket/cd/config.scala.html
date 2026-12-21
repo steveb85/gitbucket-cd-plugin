@@ -1,0 +1,120 @@
+@(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
+  targets: Seq[io.github.gitbucket.cd.model.CDTarget],
+  environmentsByTarget: Map[String, Seq[String]],
+  editing: Option[io.github.gitbucket.cd.model.CDTarget],
+  editingEnvironments: Seq[String],
+  info: Option[Any],
+  error: Option[Any])(implicit context: gitbucket.core.controller.Context)
+@import gitbucket.core.view.helpers._
+@gitbucket.core.html.main(s"Deployments - Settings - ${repository.owner}/${repository.name}", Some(repository)) {
+  @gitbucket.core.html.menu("settings", repository) {
+    @gitbucket.core.settings.html.menu("deployments", repository) {
+      @gitbucket.core.helper.html.information(info)
+      @gitbucket.core.helper.html.error(error)
+      <div class="panel panel-default">
+        <div class="panel-heading strong">Deployable targets</div>
+        <div class="panel-body">
+          <p class="muted">
+            This configures deployable targets and their environments for this repository. It does not grant
+            deployment permission or execute commands. Target keys and environment keys use lowercase letters,
+            digits, hyphens and underscores.
+          </p>
+          @if(targets.isEmpty){
+            <p class="muted">No targets are configured yet.</p>
+          } else {
+            <table class="table table-hover">
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>Integration ref</th>
+                  <th>Adapter</th>
+                  <th>Environments</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for(target <- targets){
+                  <tr>
+                    <td>
+                      <a href="@url(repository)/deployments/@target.targetKey" class="strong">@target.displayName</a>
+                      <div class="muted"><code>@target.targetKey</code></div>
+                    </td>
+                    <td><code>@target.integrationRef</code></td>
+                    <td>
+                      @if(target.adapter.nonEmpty){
+                        <code>@target.adapter</code>
+                      } else {
+                        <span class="muted">&mdash;</span>
+                      }
+                    </td>
+                    <td>
+                      @for(env <- environmentsByTarget.getOrElse(target.targetKey, Nil)){
+                        <span class="label label-default">@env</span>
+                      }
+                    </td>
+                    <td class="text-right">
+                      <a href="@url(repository)/settings/deployments?edit=@target.targetKey" class="btn btn-sm btn-default">Edit</a>
+                      <form method="post" action="@url(repository)/settings/deployments/@target.targetKey/delete" style="display: inline;" onsubmit="return confirm('Delete target @target.targetKey? Reported artifacts and state for it are removed too.');">
+                        <input type="submit" class="btn btn-sm btn-danger" value="Delete"/>
+                      </form>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      </div>
+
+      <div class="panel panel-default">
+        <div class="panel-heading strong">
+          @if(editing.isDefined){
+            Edit target
+          } else {
+            Add target
+          }
+        </div>
+        <div class="panel-body">
+          <form action="@url(repository)/settings/deployments" method="POST" validate="true" autocomplete="off">
+            <fieldset class="form-group">
+              <label for="targetKey">Target key</label>
+              <input type="text" id="targetKey" name="targetKey" class="form-control" value="@editing.map(_.targetKey).getOrElse("")"@if(editing.isDefined){ readonly}/>
+              <span class="normal muted">Unique per repository, e.g. <code>core-be</code> or <code>spotify</code>.</span>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="displayName">Display name</label>
+              <input type="text" id="displayName" name="displayName" class="form-control" value="@editing.map(_.displayName).getOrElse("")"/>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="integrationRef">Integration ref</label>
+              <input type="text" id="integrationRef" name="integrationRef" class="form-control" value="@editing.map(_.integrationRef).getOrElse("")"/>
+              <span class="normal muted">Branch or ref deployed commits are compared with, e.g. <code>staging</code> or <code>sandpit</code>.</span>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="adapter">Adapter reference</label>
+              <input type="text" id="adapter" name="adapter" class="form-control" value="@editing.map(_.adapter).getOrElse("")"/>
+              <span class="normal muted">Server-side trusted adapter identifier, e.g. <code>core-backend</code>. No command is run from here.</span>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="environments">Environments</label>
+              <input type="text" id="environments" name="environments" class="form-control" value="@editingEnvironments.mkString(", ")"/>
+              <span class="normal muted">Comma-separated environment keys, e.g. <code>sandpit, live</code>.</span>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="description">Description</label>
+              <textarea id="description" name="description" class="form-control" style="height: 80px;">@editing.flatMap(_.description).getOrElse("")</textarea>
+            </fieldset>
+            <div class="align-right" style="margin-top: 20px;">
+              @if(editing.isDefined){
+                <a href="@url(repository)/settings/deployments" class="btn btn-default">Cancel</a>
+                <input type="submit" class="btn btn-success" value="Save target"/>
+              } else {
+                <input type="submit" class="btn btn-success" value="Add target"/>
+              }
+            </div>
+          </form>
+        </div>
+      </div>
+    }
+  }
+}

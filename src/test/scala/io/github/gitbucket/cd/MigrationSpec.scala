@@ -1,0 +1,91 @@
+package io.github.gitbucket.cd
+
+import java.sql.DriverManager
+
+import com.dimafeng.testcontainers.{MySQLContainer, PostgreSQLContainer}
+import io.github.gitbucket.solidbase.Solidbase
+import io.github.gitbucket.solidbase.model.Module
+import liquibase.database.core.{H2Database, MySQLDatabase, PostgresDatabase}
+import org.junit.runner.Description
+import org.scalatest.Tag
+import org.scalatest.funsuite.AnyFunSuite
+import org.testcontainers.utility.DockerImageName
+
+import scala.jdk.CollectionConverters._
+import scala.util.Using
+
+object ExternalDBTest extends Tag("ExternalDBTest")
+
+class MigrationSpec extends AnyFunSuite {
+
+  val plugin = Class.forName("Plugin").getDeclaredConstructor().newInstance().asInstanceOf[gitbucket.core.plugin.Plugin]
+
+  private val tables = Seq(
+    "CD_TARGET",
+    "CD_TARGET_ENVIRONMENT",
+    "CD_ARTIFACT",
+    "CD_VERIFICATION",
+    "CD_ENVIRONMENT_STATE",
+    "CD_OPERATION"
+  )
+
+  test("Migration H2 creates the CD tables with empty defaults") {
+    val conn = DriverManager.getConnection("jdbc:h2:mem:cd-migration", "sa", "sa")
+    try {
+      new Solidbase().migrate(
+        conn,
+        Thread.currentThread().getContextClassLoader(),
+        new H2Database(),
+        new Module(plugin.pluginId, plugin.versions.asJava)
+      )
+      tables.foreach { table =>
+        Using.resource(conn.createStatement().executeQuery(s"SELECT * FROM $table")) { rs =>
+          assert(!rs.next(), s"$table should start empty")
+        }
+      }
+    } finally {
+      conn.close()
+    }
+  }
+
+  implicit private val suiteDescription: Description = Description.createSuiteDescription(getClass)
+
+  Seq("8.0", "5.7").foreach { tag =>
+    test(s"Migration MySQL $tag", ExternalDBTest) {
+      val container = new MySQLContainer() {
+        override val container = new org.testcontainers.containers.MySQLContainer(s"mysql:$tag") {
+          override def getDriverClassName = "org.mariadb.jdbc.Driver"
+        }
+        container.withCommand("mysqld --default-authentication-plugin=mysql_native_password")
+      }
+      container.start()
+      try {
+        new Solidbase().migrate(
+          DriverManager.getConnection(s"${container.jdbcUrl}?useSSL=false", container.username, container.password),
+          Thread.currentThread().getContextClassLoader(),
+          new MySQLDatabase(),
+          new Module(plugin.pluginId, plugin.versions.asJava)
+        )
+      } finally {
+        container.stop()
+      }
+    }
+  }
+
+  Seq("16", "11").foreach { tag =>
+    test(s"Migration PostgreSQL $tag", ExternalDBTest) {
+      val container = PostgreSQLContainer(DockerImageName.parse(s"postgres:$tag"))
+      container.start()
+      try {
+        new Solidbase().migrate(
+          DriverManager.getConnection(container.jdbcUrl, container.username, container.password),
+          Thread.currentThread().getContextClassLoader(),
+          new PostgresDatabase(),
+          new Module(plugin.pluginId, plugin.versions.asJava)
+        )
+      } finally {
+        container.stop()
+      }
+    }
+  }
+}

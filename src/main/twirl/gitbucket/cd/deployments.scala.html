@@ -1,0 +1,109 @@
+@(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
+  overview: io.github.gitbucket.cd.view.OverviewView,
+  isOwner: Boolean)(implicit context: gitbucket.core.controller.Context)
+@import gitbucket.core.view.helpers._
+@gitbucket.core.html.main(s"Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
+  @gitbucket.core.html.menu("deployments", repository) {
+    <div class="head" style="height: 24px;">
+      <div class="pull-right">
+        @if(isOwner){
+          <a href="@url(repository)/settings/deployments" class="btn btn-sm btn-default">
+            <i class="octicon octicon-gear"></i> Configure targets
+          </a>
+        }
+      </div>
+      Deployments
+    </div>
+    <p class="muted">
+      Read-only deployment overview. A successful build or a verified artifact is not a deployment:
+      each environment shows only reported state, and <span class="label label-default">Unknown</span> when nothing
+      has been reported. Ahead/behind compares the deployed commit with the integration ref using the repository
+      commit graph, not an affected-application count.
+    </p>
+    @if(overview.rows.isEmpty){
+      <div class="alert alert-info">
+        No deployable targets are configured for this repository.
+        @if(isOwner){
+          <a href="@url(repository)/settings/deployments">Configure targets</a>.
+        }
+      </div>
+    } else {
+      <table class="table table-hover">
+        <thead>
+          <tr>
+            <th style="min-width: 180px;">Target</th>
+            @for(environment <- overview.environments){
+              <th>@environment</th>
+            }
+            <th>Latest artifact</th>
+            <th>vs integration</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for(row <- overview.rows){
+            <tr>
+              <td>
+                <a href="@url(repository)/deployments/@row.target.targetKey" class="strong">@row.target.displayName</a>
+                <div class="muted"><code>@row.target.targetKey</code></div>
+                <div class="muted">integration: <code>@row.target.integrationRef</code></div>
+                @if(row.target.adapter.nonEmpty){
+                  <div class="muted">adapter: <code>@row.target.adapter</code></div>
+                }
+              </td>
+              @for(cell <- row.cells){
+                <td>
+                  @if(!cell.configured){
+                    <span class="muted">&mdash;</span>
+                  } else {
+                    <span class="label @cell.statusClass">@cell.statusLabel</span>
+                    @for(label <- cell.artifactLabel){
+                      <div><strong>@label</strong></div>
+                    }
+                    @for(sha <- cell.shortSha){
+                      <div class="monospace muted">@sha</div>
+                    }
+                    @for(date <- cell.observedAt){
+                      <div class="muted">@datetimeAgo(date)</div>
+                    }
+                    @for(health <- cell.healthLabel){
+                      <div class="muted">health: @health</div>
+                    }
+                    @if(!cell.isKnown){
+                      <div class="muted">no state reported</div>
+                    }
+                  }
+                </td>
+              }
+              <td>
+                @row.latestArtifact match {
+                  case Some(artifact) => {
+                    <div>
+                      <strong>@artifact.label</strong>
+                      <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
+                    </div>
+                    <div class="monospace muted">@artifact.shortSha</div>
+                    @if(!artifact.available){
+                      <div><span class="label label-default">Not retained</span></div>
+                    }
+                  }
+                  case None => {
+                    <span class="muted">None reported</span>
+                  }
+                }
+              </td>
+              <td class="muted">@row.comparisonLabel</td>
+              <td><span class="label @row.statusClass">@row.statusLabel</span></td>
+            </tr>
+          }
+        </tbody>
+      </table>
+      <p class="muted">
+        <span class="label label-default">Unknown</span> no reported state
+        <span class="label label-info">Verified candidate available</span> verified artifact not reported as deployed
+        <span class="label label-success">Current / Deployed</span> reported deployment
+        <span class="label label-danger">Failed</span> failed verification or deployment
+      </p>
+    }
+  }
+}

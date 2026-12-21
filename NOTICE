@@ -1,0 +1,9 @@
+gitbucket-cd-plugin
+Copyright 2026 Stephen Bartlett
+
+This project is a separate plugin. Its GitBucket integration structure,
+settings and migration conventions follow gitbucket-ci-plugin
+(https://github.com/takezoe/gitbucket-ci-plugin), licensed under the
+Apache License, Version 2.0.
+
+GitBucket itself is licensed under the Apache License, Version 2.0.

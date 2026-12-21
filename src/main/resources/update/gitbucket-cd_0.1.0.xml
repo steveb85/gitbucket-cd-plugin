@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<changeSet>
+  <!--================================================================================================-->
+  <!-- CD_TARGET -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_TARGET">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="false"/>
+    <column name="DISPLAY_NAME" type="varchar(200)" nullable="false"/>
+    <column name="INTEGRATION_REF" type="varchar(200)" nullable="false"/>
+    <column name="ADAPTER" type="varchar(200)" nullable="false"/>
+    <column name="DESCRIPTION" type="varchar(1000)" nullable="true"/>
+    <column name="POSITION" type="int" nullable="false"/>
+    <column name="CREATED_AT" type="datetime" nullable="false"/>
+    <column name="UPDATED_AT" type="datetime" nullable="false"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_TARGET_PK" tableName="CD_TARGET"
+    columnNames="USER_NAME, REPOSITORY_NAME, TARGET_KEY"/>
+
+  <!--================================================================================================-->
+  <!-- CD_TARGET_ENVIRONMENT -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_TARGET_ENVIRONMENT">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="false"/>
+    <column name="ENVIRONMENT_KEY" type="varchar(100)" nullable="false"/>
+    <column name="POSITION" type="int" nullable="false"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_TARGET_ENV_PK" tableName="CD_TARGET_ENVIRONMENT"
+    columnNames="USER_NAME, REPOSITORY_NAME, TARGET_KEY, ENVIRONMENT_KEY"/>
+
+  <!--================================================================================================-->
+  <!-- CD_ARTIFACT -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_ARTIFACT">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="false"/>
+    <column name="ARTIFACT_ID" type="varchar(255)" nullable="false"/>
+    <column name="SOURCE_SHA" type="varchar(100)" nullable="false"/>
+    <column name="RELEASE_LABEL" type="varchar(200)" nullable="true"/>
+    <column name="BUILD_ID" type="varchar(200)" nullable="true"/>
+    <column name="BUILD_URL" type="varchar(500)" nullable="true"/>
+    <column name="VERIFICATION_STATUS" type="varchar(30)" nullable="false"/>
+    <column name="VERIFICATION_SUMMARY" type="varchar(1000)" nullable="true"/>
+    <column name="VERIFIED_AT" type="datetime" nullable="true"/>
+    <column name="AVAILABLE" type="boolean" nullable="false"/>
+    <column name="CREATED_AT" type="datetime" nullable="false"/>
+    <column name="UPDATED_AT" type="datetime" nullable="false"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_ARTIFACT_PK" tableName="CD_ARTIFACT"
+    columnNames="USER_NAME, REPOSITORY_NAME, TARGET_KEY, ARTIFACT_ID"/>
+
+  <!--================================================================================================-->
+  <!-- CD_VERIFICATION -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_VERIFICATION">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="false"/>
+    <column name="ARTIFACT_ID" type="varchar(255)" nullable="false"/>
+    <column name="VERIFICATION_ID" type="varchar(100)" nullable="false"/>
+    <column name="STATUS" type="varchar(30)" nullable="false"/>
+    <column name="SUITE" type="varchar(200)" nullable="true"/>
+    <column name="SUMMARY" type="varchar(1000)" nullable="true"/>
+    <column name="BUILD_ID" type="varchar(200)" nullable="true"/>
+    <column name="BUILD_URL" type="varchar(500)" nullable="true"/>
+    <column name="CREATED_AT" type="datetime" nullable="false"/>
+    <column name="COMPLETED_AT" type="datetime" nullable="true"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_VERIFICATION_PK" tableName="CD_VERIFICATION"
+    columnNames="USER_NAME, REPOSITORY_NAME, TARGET_KEY, ARTIFACT_ID, VERIFICATION_ID"/>
+
+  <!--================================================================================================-->
+  <!-- CD_ENVIRONMENT_STATE -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_ENVIRONMENT_STATE">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="false"/>
+    <column name="ENVIRONMENT_KEY" type="varchar(100)" nullable="false"/>
+    <column name="ARTIFACT_ID" type="varchar(255)" nullable="true"/>
+    <column name="OBSERVED_SHA" type="varchar(100)" nullable="true"/>
+    <column name="STATUS" type="varchar(30)" nullable="false"/>
+    <column name="HEALTH_STATUS" type="varchar(30)" nullable="true"/>
+    <column name="PREVIOUS_ARTIFACT_ID" type="varchar(255)" nullable="true"/>
+    <column name="CHECKED_SHA" type="varchar(100)" nullable="true"/>
+    <column name="OBSERVED_AT" type="datetime" nullable="true"/>
+    <column name="UPDATED_AT" type="datetime" nullable="false"/>
+    <column name="NOTE" type="varchar(1000)" nullable="true"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_ENV_STATE_PK" tableName="CD_ENVIRONMENT_STATE"
+    columnNames="USER_NAME, REPOSITORY_NAME, TARGET_KEY, ENVIRONMENT_KEY"/>
+
+  <!--================================================================================================-->
+  <!-- CD_OPERATION -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_OPERATION">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="OPERATION_ID" type="varchar(64)" nullable="false"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="false"/>
+    <column name="ENVIRONMENT_KEY" type="varchar(100)" nullable="false"/>
+    <column name="KIND" type="varchar(30)" nullable="false"/>
+    <column name="STATUS" type="varchar(30)" nullable="false"/>
+    <column name="REQUESTED_ARTIFACT_ID" type="varchar(255)" nullable="true"/>
+    <column name="PRIOR_ARTIFACT_ID" type="varchar(255)" nullable="true"/>
+    <column name="ACTOR" type="varchar(100)" nullable="false"/>
+    <column name="REASON" type="varchar(1000)" nullable="true"/>
+    <column name="LOG_URL" type="varchar(500)" nullable="true"/>
+    <column name="REQUESTED_AT" type="datetime" nullable="false"/>
+    <column name="STARTED_AT" type="datetime" nullable="true"/>
+    <column name="FINISHED_AT" type="datetime" nullable="true"/>
+    <column name="UPDATED_AT" type="datetime" nullable="false"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_OPERATION_PK" tableName="CD_OPERATION"
+    columnNames="USER_NAME, REPOSITORY_NAME, OPERATION_ID"/>
+</changeSet>

@@ -1,0 +1,453 @@
+package io.github.gitbucket.cd.view
+
+import java.util.Date
+
+import io.github.gitbucket.cd.model._
+import io.github.gitbucket.cd.util.{CDCompare, CDStatus}
+
+case class EnvironmentStateView(
+  environment: String,
+  configured: Boolean,
+  isKnown: Boolean,
+  statusLabel: String,
+  statusClass: String,
+  artifactId: Option[String],
+  artifactLabel: Option[String],
+  observedSha: Option[String],
+  shortSha: Option[String],
+  observedAt: Option[Date],
+  healthLabel: Option[String],
+  previousArtifactId: Option[String],
+  checkedSha: Option[String],
+  note: Option[String],
+  comparisonLabel: String
+)
+
+case class ArtifactSummaryView(
+  artifactId: String,
+  label: String,
+  shortSha: String,
+  verificationLabel: String,
+  verificationClass: String,
+  available: Boolean
+)
+
+case class TargetRowView(
+  target: CDTarget,
+  cells: Seq[EnvironmentStateView],
+  latestArtifact: Option[ArtifactSummaryView],
+  comparisonLabel: String,
+  statusLabel: String,
+  statusClass: String
+)
+
+case class OverviewView(
+  environments: Seq[String],
+  rows: Seq[TargetRowView]
+)
+
+case class VerificationView(
+  id: String,
+  statusLabel: String,
+  statusClass: String,
+  suite: Option[String],
+  summary: Option[String],
+  buildId: Option[String],
+  buildUrl: Option[String],
+  createdAt: Date,
+  completedAt: Option[Date]
+)
+
+case class ArtifactView(
+  artifactId: String,
+  releaseLabel: Option[String],
+  sourceSha: String,
+  shortSha: String,
+  verificationLabel: String,
+  verificationClass: String,
+  verificationSummary: Option[String],
+  verifiedAt: Option[Date],
+  buildId: Option[String],
+  buildUrl: Option[String],
+  available: Boolean,
+  createdAt: Date,
+  verifications: Seq[VerificationView]
+)
+
+case class OperationView(
+  id: String,
+  requestedAt: Date,
+  startedAt: Option[Date],
+  finishedAt: Option[Date],
+  environment: String,
+  kindLabel: String,
+  statusLabel: String,
+  statusClass: String,
+  requestedArtifactId: Option[String],
+  priorArtifactId: Option[String],
+  actor: String,
+  reason: Option[String],
+  logUrl: Option[String]
+)
+
+case class TargetDetailView(
+  target: CDTarget,
+  environments: Seq[EnvironmentStateView],
+  artifacts: Seq[ArtifactView],
+  operations: Seq[OperationView]
+)
+
+object CDViews {
+
+  val LabelSuccess = "label-success"
+  val LabelDanger = "label-danger"
+  val LabelWarning = "label-warning"
+  val LabelInfo = "label-info"
+  val LabelDefault = "label-default"
+
+  def humanize(value: String): String = {
+    val cleaned = Option(value).getOrElse("").trim.replace('_', ' ').replace('-', ' ')
+    if (cleaned.isEmpty) {
+      "Unknown"
+    } else {
+      cleaned.split("\\s+").map(_.capitalize).mkString(" ")
+    }
+  }
+
+  def verificationLabel(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.Verified => "Verified"
+    case CDStatus.VerificationFailed => "Failed"
+    case CDStatus.VerificationPending => "Pending"
+    case CDStatus.Unknown | "" => "Unknown"
+    case other => humanize(other)
+  }
+
+  def verificationClass(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.Verified => LabelSuccess
+    case CDStatus.VerificationFailed => LabelDanger
+    case CDStatus.VerificationPending => LabelWarning
+    case _ => LabelDefault
+  }
+
+  def environmentStatusLabel(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.Current => "Current"
+    case CDStatus.Deployed => "Deployed"
+    case CDStatus.DeploymentPending => "Pending"
+    case CDStatus.DeploymentFailed => "Failed"
+    case CDStatus.RolledBack => "Rolled back"
+    case CDStatus.Unknown | "" => "Unknown"
+    case other => humanize(other)
+  }
+
+  def environmentStatusClass(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.Current | CDStatus.Deployed => LabelSuccess
+    case CDStatus.DeploymentFailed => LabelDanger
+    case CDStatus.DeploymentPending => LabelWarning
+    case CDStatus.RolledBack => LabelInfo
+    case _ => LabelDefault
+  }
+
+  def operationStatusLabel(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.OperationSucceeded => "Succeeded"
+    case CDStatus.OperationFailed => "Failed"
+    case CDStatus.OperationRunning => "Running"
+    case CDStatus.OperationPending => "Pending"
+    case CDStatus.RolledBack => "Rolled back"
+    case CDStatus.Unknown | "" => "Unknown"
+    case other => humanize(other)
+  }
+
+  def operationStatusClass(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.OperationSucceeded => LabelSuccess
+    case CDStatus.OperationFailed => LabelDanger
+    case CDStatus.OperationRunning | CDStatus.OperationPending => LabelWarning
+    case CDStatus.RolledBack => LabelInfo
+    case _ => LabelDefault
+  }
+
+  def artifactLabel(artifact: CDArtifact): String = {
+    artifact.releaseLabel.map(_.trim).filter(_.nonEmpty).getOrElse(artifact.artifactId)
+  }
+
+  def shortSha(sha: String): String = {
+    val value = Option(sha).getOrElse("")
+    if (value.length > 7) value.take(7) else value
+  }
+
+  def overview(
+    targets: Seq[CDTarget],
+    environmentsByTarget: Map[String, Seq[String]],
+    environments: Seq[String],
+    states: Seq[CDEnvironmentState],
+    artifactsByTarget: Map[String, Seq[CDArtifact]],
+    compare: (String, String) => CDCompare.Result
+  ): OverviewView = {
+    val rows = targets.map { target =>
+      val targetEnvironments = environmentsByTarget.getOrElse(target.targetKey, Nil)
+      val targetStates = states.filter(_.targetKey == target.targetKey)
+      val targetArtifacts = artifactsByTarget.getOrElse(target.targetKey, Nil)
+
+      val cells = environments.map { environment =>
+        if (!targetEnvironments.contains(environment)) {
+          EnvironmentStateView(
+            environment = environment,
+            configured = false,
+            isKnown = false,
+            statusLabel = "Not configured",
+            statusClass = LabelDefault,
+            artifactId = None,
+            artifactLabel = None,
+            observedSha = None,
+            shortSha = None,
+            observedAt = None,
+            healthLabel = None,
+            previousArtifactId = None,
+            checkedSha = None,
+            note = None,
+            comparisonLabel = ""
+          )
+        } else {
+          environmentStateView(
+            target,
+            environment,
+            targetStates.find(_.environmentKey == environment),
+            targetArtifacts,
+            compare
+          )
+        }
+      }
+
+      val latest = targetArtifacts.sortBy(a => (a.createdAt.getTime, a.artifactId)).lastOption
+      val compareSha = latestDeployedSha(targetEnvironments, targetStates, targetArtifacts)
+        .orElse(latest.map(_.sourceSha))
+      val comparisonLabel = compareSha
+        .map(sha => compare(sha, target.integrationRef).label)
+        .getOrElse(CDCompare.Unknown.label)
+      val (statusLabel, statusClass) = targetStatus(latest, targetEnvironments, targetStates)
+
+      TargetRowView(
+        target = target,
+        cells = cells,
+        latestArtifact = latest.map(artifactSummary),
+        comparisonLabel = comparisonLabel,
+        statusLabel = statusLabel,
+        statusClass = statusClass
+      )
+    }
+    OverviewView(environments, rows)
+  }
+
+  def detail(
+    target: CDTarget,
+    targetEnvironments: Seq[String],
+    targetStates: Seq[CDEnvironmentState],
+    artifacts: Seq[CDArtifact],
+    verifications: Seq[CDVerification],
+    operations: Seq[CDOperation],
+    compare: (String, String) => CDCompare.Result
+  ): TargetDetailView = {
+    val environments = targetEnvironments.map { environment =>
+      environmentStateView(
+        target,
+        environment,
+        targetStates.find(_.environmentKey == environment),
+        artifacts,
+        compare
+      )
+    }
+    val verificationsByArtifact = verifications.groupBy(_.artifactId)
+    val artifactViews = artifacts
+      .sortBy(a => (a.createdAt.getTime, a.artifactId))
+      .reverse
+      .map { artifact =>
+        ArtifactView(
+          artifactId = artifact.artifactId,
+          releaseLabel = artifact.releaseLabel,
+          sourceSha = artifact.sourceSha,
+          shortSha = shortSha(artifact.sourceSha),
+          verificationLabel = verificationLabel(artifact.verificationStatus),
+          verificationClass = verificationClass(artifact.verificationStatus),
+          verificationSummary = artifact.verificationSummary,
+          verifiedAt = artifact.verifiedAt,
+          buildId = artifact.buildId,
+          buildUrl = safeUrl(artifact.buildUrl),
+          available = artifact.available,
+          createdAt = artifact.createdAt,
+          verifications = verificationsByArtifact
+            .getOrElse(artifact.artifactId, Nil)
+            .sortBy(v => (v.createdAt.getTime, v.verificationId))
+            .reverse
+            .map(verificationView)
+        )
+      }
+    val operationViews = operations
+      .filter(_.targetKey == target.targetKey)
+      .sortBy(o => (o.requestedAt.getTime, o.operationId))
+      .reverse
+      .map(operationView)
+    TargetDetailView(target, environments, artifactViews, operationViews)
+  }
+
+  private def environmentStateView(
+    target: CDTarget,
+    environment: String,
+    state: Option[CDEnvironmentState],
+    artifacts: Seq[CDArtifact],
+    compare: (String, String) => CDCompare.Result
+  ): EnvironmentStateView = {
+    state match {
+      case None =>
+        EnvironmentStateView(
+          environment = environment,
+          configured = true,
+          isKnown = false,
+          statusLabel = "Unknown",
+          statusClass = LabelDefault,
+          artifactId = None,
+          artifactLabel = None,
+          observedSha = None,
+          shortSha = None,
+          observedAt = None,
+          healthLabel = None,
+          previousArtifactId = None,
+          checkedSha = None,
+          note = None,
+          comparisonLabel = CDCompare.Unknown.label
+        )
+      case Some(value) =>
+        val artifact = value.artifactId.flatMap(id => artifacts.find(_.artifactId == id))
+        val label = value.artifactId.map(id => artifact.map(artifactLabel).getOrElse(id))
+        val sha = value.observedSha.orElse(artifact.map(_.sourceSha))
+        val comparisonLabel = sha
+          .map(value => compare(value, target.integrationRef).label)
+          .getOrElse(CDCompare.Unknown.label)
+        EnvironmentStateView(
+          environment = environment,
+          configured = true,
+          isKnown = true,
+          statusLabel = environmentStatusLabel(value.status),
+          statusClass = environmentStatusClass(value.status),
+          artifactId = value.artifactId,
+          artifactLabel = label,
+          observedSha = sha,
+          shortSha = sha.map(shortSha),
+          observedAt = value.observedAt,
+          healthLabel = value.healthStatus.map(_.trim).filter(_.nonEmpty).map(humanize),
+          previousArtifactId = value.previousArtifactId,
+          checkedSha = value.checkedSha,
+          note = value.note.map(_.trim).filter(_.nonEmpty),
+          comparisonLabel = comparisonLabel
+        )
+    }
+  }
+
+  private def latestDeployedSha(
+    targetEnvironments: Seq[String],
+    states: Seq[CDEnvironmentState],
+    artifacts: Seq[CDArtifact]
+  ): Option[String] = {
+    val relevant = states
+      .filter(s => targetEnvironments.contains(s.environmentKey))
+      .sortBy(_.observedAt.map(_.getTime).getOrElse(Long.MinValue))
+    relevant
+      .flatMap { state =>
+        state.observedSha.orElse(
+          state.artifactId.flatMap(id => artifacts.find(_.artifactId == id).map(_.sourceSha))
+        )
+      }
+      .lastOption
+  }
+
+  private def artifactSummary(artifact: CDArtifact): ArtifactSummaryView = {
+    ArtifactSummaryView(
+      artifactId = artifact.artifactId,
+      label = artifactLabel(artifact),
+      shortSha = shortSha(artifact.sourceSha),
+      verificationLabel = verificationLabel(artifact.verificationStatus),
+      verificationClass = verificationClass(artifact.verificationStatus),
+      available = artifact.available
+    )
+  }
+
+  private def targetStatus(
+    latest: Option[CDArtifact],
+    targetEnvironments: Seq[String],
+    states: Seq[CDEnvironmentState]
+  ): (String, String) = {
+    latest match {
+      case Some(artifact) =>
+        artifact.verificationStatus.trim.toLowerCase match {
+          case CDStatus.Verified =>
+            val deployedTo = targetEnvironments.filter { environment =>
+              states.exists(state =>
+                state.environmentKey == environment && state.artifactId.contains(artifact.artifactId)
+              )
+            }
+            if (deployedTo.isEmpty) {
+              ("Verified candidate available", LabelInfo)
+            } else if (deployedTo.size == targetEnvironments.size) {
+              ("Current", LabelSuccess)
+            } else {
+              (s"Deployed to ${deployedTo.mkString(", ")}", LabelSuccess)
+            }
+          case CDStatus.VerificationFailed => ("Latest artifact failed verification", LabelDanger)
+          case CDStatus.VerificationPending => ("Verification pending", LabelWarning)
+          case _ => ("Verification unknown", LabelDefault)
+        }
+      case None =>
+        val relevant = states.filter(s => targetEnvironments.contains(s.environmentKey))
+        if (relevant.isEmpty) {
+          ("Unknown", LabelDefault)
+        } else if (relevant.exists(_.status.trim.toLowerCase == CDStatus.DeploymentFailed)) {
+          ("Deployment failed", LabelDanger)
+        } else if (relevant.forall { s =>
+          val status = s.status.trim.toLowerCase
+          status == CDStatus.Current || status == CDStatus.Deployed
+        }) {
+          ("Current", LabelSuccess)
+        } else {
+          ("State reported", LabelInfo)
+        }
+    }
+  }
+
+  private def verificationView(verification: CDVerification): VerificationView = {
+    VerificationView(
+      id = verification.verificationId,
+      statusLabel = verificationLabel(verification.status),
+      statusClass = verificationClass(verification.status),
+      suite = verification.suite.filter(_.trim.nonEmpty),
+      summary = verification.summary.filter(_.trim.nonEmpty),
+      buildId = verification.buildId.filter(_.trim.nonEmpty),
+      buildUrl = safeUrl(verification.buildUrl),
+      createdAt = verification.createdAt,
+      completedAt = verification.completedAt
+    )
+  }
+
+  private def operationView(operation: CDOperation): OperationView = {
+    OperationView(
+      id = operation.operationId,
+      requestedAt = operation.requestedAt,
+      startedAt = operation.startedAt,
+      finishedAt = operation.finishedAt,
+      environment = operation.environmentKey,
+      kindLabel = humanize(operation.kind),
+      statusLabel = operationStatusLabel(operation.status),
+      statusClass = operationStatusClass(operation.status),
+      requestedArtifactId = operation.requestedArtifactId,
+      priorArtifactId = operation.priorArtifactId,
+      actor = operation.actor,
+      reason = operation.reason.map(_.trim).filter(_.nonEmpty),
+      logUrl = safeUrl(operation.logUrl)
+    )
+  }
+
+  /**
+   * Only absolute HTTP(S) links are rendered as anchors, so reported metadata cannot inject
+   * other URL schemes into the UI.
+   */
+  private def safeUrl(value: Option[String]): Option[String] = {
+    value.map(_.trim).filter(value => value.startsWith("http://") || value.startsWith("https://"))
+  }
+}

@@ -1,0 +1,206 @@
+package io.github.gitbucket.cd.view
+
+import java.util.Date
+
+import io.github.gitbucket.cd.model._
+import io.github.gitbucket.cd.util.CDCompare
+import org.scalatest.funsuite.AnyFunSuite
+
+class CDViewsSpec extends AnyFunSuite {
+
+  private val now = new Date(1700000000000L)
+  private val older = new Date(1699990000000L)
+
+  private def target(key: String = "core-be", integrationRef: String = "staging"): CDTarget =
+    CDTarget("root", "repo", key, "Core BE", integrationRef, "core-backend", Some("desc"), 0, older, now)
+
+  private def artifact(
+    id: String = "sha256:abc",
+    sha: String = "abcdef1234567890",
+    status: String = "verified",
+    label: Option[String] = Some("v2.0.4"),
+    available: Boolean = true,
+    createdAt: Date = now
+  ): CDArtifact =
+    CDArtifact("root", "repo", "core-be", id, sha, label, Some("build-1"), None, status, None, None, available, createdAt, createdAt)
+
+  private def state(
+    env: String = "sandpit",
+    artifactId: Option[String] = Some("sha256:abc"),
+    observedSha: Option[String] = Some("abcdef1234567890"),
+    status: String = "current",
+    observedAt: Option[Date] = Some(now)
+  ): CDEnvironmentState =
+    CDEnvironmentState("root", "repo", "core-be", env, artifactId, observedSha, status, Some("healthy"), None, None, observedAt, now, None)
+
+  private val unknownCompare: (String, String) => CDCompare.Result = (_, _) => CDCompare.Unknown
+
+  test("overview never fabricates state for a target with no reported data") {
+    val view = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "live")),
+      environments = Seq("sandpit", "live"),
+      states = Nil,
+      artifactsByTarget = Map("core-be" -> Nil),
+      compare = unknownCompare
+    )
+    assert(view.rows.size == 1)
+    val row = view.rows.head
+    assert(row.cells.map(_.isKnown) == Seq(false, false))
+    assert(row.cells.forall(_.statusLabel == "Unknown"))
+    assert(row.latestArtifact.isEmpty)
+    assert(row.comparisonLabel == "Unknown")
+    assert(row.statusLabel == "Unknown")
+    assert(row.statusClass == CDViews.LabelDefault)
+  }
+
+  test("overview shows a verified artifact as candidate when no environment reports it deployed") {
+    val a = artifact()
+    val view = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "live")),
+      environments = Seq("sandpit", "live"),
+      states = Nil,
+      artifactsByTarget = Map("core-be" -> Seq(a)),
+      compare = (_, _) => CDCompare.Counts(2, 0, "staging")
+    )
+    val row = view.rows.head
+    assert(row.statusLabel == "Verified candidate available")
+    assert(row.statusClass == CDViews.LabelInfo)
+    assert(row.cells.forall(!_.isKnown))
+    assert(row.latestArtifact.exists(_.label == "v2.0.4"))
+    assert(row.comparisonLabel == "2 ahead of staging")
+  }
+
+  test("overview shows deployed only in environments with reported state and computes target status") {
+    val a = artifact()
+    val view = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "live")),
+      environments = Seq("sandpit", "live"),
+      states = Seq(state(env = "sandpit")),
+      artifactsByTarget = Map("core-be" -> Seq(a)),
+      compare = (_, _) => CDCompare.Counts(0, 0, "staging")
+    )
+    val row = view.rows.head
+    val sandpit = row.cells.find(_.environment == "sandpit").get
+    val live = row.cells.find(_.environment == "live").get
+    assert(sandpit.isKnown && sandpit.statusLabel == "Current" && sandpit.artifactLabel.contains("v2.0.4"))
+    assert(sandpit.shortSha.contains("abcdef1"))
+    assert(sandpit.healthLabel.contains("Healthy"))
+    assert(!live.isKnown && live.statusLabel == "Unknown" && live.artifactLabel.isEmpty)
+    assert(row.statusLabel == "Deployed to sandpit")
+  }
+
+  test("overview marks a target Current once every configured environment runs the latest verified artifact") {
+    val a = artifact()
+    val view = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "live")),
+      environments = Seq("sandpit", "live"),
+      states = Seq(state(env = "sandpit"), state(env = "live")),
+      artifactsByTarget = Map("core-be" -> Seq(a)),
+      compare = (_, _) => CDCompare.Counts(0, 0, "staging")
+    )
+    assert(view.rows.head.statusLabel == "Current")
+    assert(view.rows.head.statusClass == CDViews.LabelSuccess)
+  }
+
+  test("overview surfaces failed latest verification and deployment status") {
+    val failed = artifact(id = "sha256:bad", status = "failed")
+    val failedTarget = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit")),
+      environments = Seq("sandpit"),
+      states = Nil,
+      artifactsByTarget = Map("core-be" -> Seq(failed)),
+      compare = unknownCompare
+    ).rows.head
+    assert(failedTarget.statusLabel == "Latest artifact failed verification")
+    assert(failedTarget.statusClass == CDViews.LabelDanger)
+
+    val stateOnly = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit")),
+      environments = Seq("sandpit"),
+      states = Seq(state(artifactId = None, observedSha = None, status = "failed", observedAt = None)),
+      artifactsByTarget = Map("core-be" -> Nil),
+      compare = unknownCompare
+    ).rows.head
+    assert(stateOnly.cells.head.isKnown)
+    assert(stateOnly.cells.head.statusLabel == "Failed")
+    assert(stateOnly.statusLabel == "Deployment failed")
+    assert(stateOnly.comparisonLabel == "Unknown")
+  }
+
+  test("overview uses the union of environments and marks environments not configured for a target") {
+    val core = target()
+    val spotify = CDTarget("root", "repo", "spotify", "Spotify", "staging", "spotify-frontend", None, 1, older, now)
+    val view = CDViews.overview(
+      targets = Seq(core, spotify),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "live"), "spotify" -> Seq("sandpit")),
+      environments = Seq("sandpit", "live"),
+      states = Nil,
+      artifactsByTarget = Map.empty,
+      compare = unknownCompare
+    )
+    assert(view.environments == Seq("sandpit", "live"))
+    val spotifyRow = view.rows.find(_.target.targetKey == "spotify").get
+    assert(spotifyRow.cells.find(_.environment == "live").exists(c => !c.configured && c.statusLabel == "Not configured"))
+  }
+
+  test("detail lists verification evidence and operations, newest first, with explicit labels") {
+    val a = artifact()
+    val v1 = CDVerification("root", "repo", "core-be", a.artifactId, "unit", "verified", Some("unit"), Some("42 passed"), Some("job-1"), None, older, Some(older))
+    val v2 = CDVerification("root", "repo", "core-be", a.artifactId, "e2e", "failed", Some("e2e"), Some("1 failed"), Some("job-2"), None, now, Some(now))
+    val op1 = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "deploy", "succeeded", Some(a.artifactId), None, "root", Some("initial"), None, older, Some(older), Some(older), older)
+    val op2 = CDOperation("root", "repo", "op-2", "core-be", "live", "promote", "failed", Some(a.artifactId), None, "root", None, Some("https://log"), now, None, None, now)
+    val view = CDViews.detail(
+      target = target(),
+      targetEnvironments = Seq("sandpit", "live"),
+      targetStates = Seq(state(env = "sandpit")),
+      artifacts = Seq(a),
+      verifications = Seq(v1, v2),
+      operations = Seq(op1, op2),
+      compare = (_, _) => CDCompare.Counts(0, 1, "staging")
+    )
+    assert(view.environments.find(_.environment == "sandpit").exists(_.comparisonLabel == "1 behind staging"))
+    assert(view.artifacts.size == 1)
+    assert(view.artifacts.head.verifications.map(_.id) == Seq("e2e", "unit"))
+    assert(view.artifacts.head.verifications.head.statusLabel == "Failed")
+    assert(view.artifacts.head.verifications.head.statusClass == CDViews.LabelDanger)
+    assert(view.operations.map(_.id) == Seq("op-2", "op-1"))
+    assert(view.operations.head.statusLabel == "Failed")
+    assert(view.operations.head.logUrl.contains("https://log"))
+    assert(view.artifacts.head.available)
+  }
+
+  test("status labels and classes handle unknown and unexpected values conservatively") {
+    assert(CDViews.verificationLabel("VERIFIED") == "Verified")
+    assert(CDViews.verificationLabel("something") == "Something")
+    assert(CDViews.verificationClass("something") == CDViews.LabelDefault)
+    assert(CDViews.environmentStatusLabel("rolled_back") == "Rolled back")
+    assert(CDViews.environmentStatusClass("rolled_back") == CDViews.LabelInfo)
+    assert(CDViews.operationStatusLabel("running") == "Running")
+    assert(CDViews.operationStatusClass("running") == CDViews.LabelWarning)
+    assert(CDViews.humanize("deploy") == "Deploy")
+  }
+
+  test("detail only keeps absolute http(s) links for build and operation log anchors") {
+    val a = artifact().copy(buildUrl = Some("javascript:alert(1)"))
+    val op = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "deploy", "succeeded", Some(a.artifactId), None, "root", None, Some("https://example.com/log"), now, None, None, now)
+    val unsafeOp = op.copy(operationId = "op-2", logUrl = Some("javascript:alert(1)"))
+    val view = CDViews.detail(
+      target = target(),
+      targetEnvironments = Seq("sandpit"),
+      targetStates = Nil,
+      artifacts = Seq(a),
+      verifications = Nil,
+      operations = Seq(op, unsafeOp),
+      compare = unknownCompare
+    )
+    assert(view.artifacts.head.buildUrl.isEmpty)
+    assert(view.operations.find(_.id == "op-1").flatMap(_.logUrl).contains("https://example.com/log"))
+    assert(view.operations.find(_.id == "op-2").flatMap(_.logUrl).isEmpty)
+  }
+}

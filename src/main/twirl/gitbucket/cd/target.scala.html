@@ -1,0 +1,318 @@
+@(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
+  detail: io.github.gitbucket.cd.view.TargetDetailView,
+  isOwner: Boolean)(implicit context: gitbucket.core.controller.Context)
+@import gitbucket.core.view.helpers._
+@gitbucket.core.html.main(s"${detail.target.displayName} - Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
+  @gitbucket.core.html.menu("deployments", repository) {
+    <div class="head" style="height: 24px;">
+      <div class="pull-right">
+        @if(isOwner){
+          <a href="@url(repository)/settings/deployments?edit=@detail.target.targetKey" class="btn btn-sm btn-default">
+            <i class="octicon octicon-gear"></i> Edit target
+          </a>
+        }
+      </div>
+      <a href="@url(repository)/deployments">Deployments</a> / @detail.target.displayName
+    </div>
+
+    <div class="panel panel-default">
+      <div class="panel-body">
+        <div class="row">
+          <div class="col-md-6">
+            <dl class="dl-horizontal" style="margin-bottom: 0;">
+              <dt>Target key</dt>
+              <dd><code>@detail.target.targetKey</code></dd>
+              <dt>Integration ref</dt>
+              <dd><code>@detail.target.integrationRef</code></dd>
+              <dt>Adapter</dt>
+              <dd>
+                @if(detail.target.adapter.nonEmpty){
+                  <code>@detail.target.adapter</code>
+                } else {
+                  <span class="muted">Not set</span>
+                }
+              </dd>
+            </dl>
+          </div>
+          <div class="col-md-6">
+            <dl class="dl-horizontal" style="margin-bottom: 0;">
+              <dt>Environments</dt>
+              <dd>@detail.environments.map(_.environment).mkString(", ")</dd>
+              <dt>Description</dt>
+              <dd>@detail.target.description.getOrElse("—")</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="muted">Read-only view. Promotion and rollback actions are not enabled in this version.</p>
+
+    <div class="head">Environment state</div>
+    @if(detail.environments.isEmpty){
+      <p class="muted">No environments are configured for this target.</p>
+    } else {
+      <table class="table table-hover">
+        <thead>
+          <tr>
+            <th>Environment</th>
+            <th>Status</th>
+            <th>Deployed artifact</th>
+            <th>Observed SHA</th>
+            <th>Observed</th>
+            <th>Health</th>
+            <th>Previous artifact</th>
+            <th>Checked SHA</th>
+            <th>vs integration</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for(env <- detail.environments){
+            <tr>
+              <td><strong>@env.environment</strong></td>
+              <td><span class="label @env.statusClass">@env.statusLabel</span></td>
+              <td>
+                @env.artifactLabel match {
+                  case Some(label) => {
+                    <strong>@label</strong>
+                    @if(env.artifactId.exists(_ != label)){
+                      <div class="muted"><code>@env.artifactId.get</code></div>
+                    }
+                  }
+                  case None => {
+                    <span class="muted">Unknown</span>
+                  }
+                }
+              </td>
+              <td>
+                @env.observedSha match {
+                  case Some(sha) => {
+                    <a href="@url(repository)/commit/@sha" class="monospace">@env.shortSha.getOrElse(sha)</a>
+                  }
+                  case None => {
+                    <span class="muted">Unknown</span>
+                  }
+                }
+              </td>
+              <td>
+                @env.observedAt match {
+                  case Some(date) => {
+                    <span title="@datetime(date)">@datetimeAgo(date)</span>
+                  }
+                  case None => {
+                    <span class="muted">Unknown</span>
+                  }
+                }
+              </td>
+              <td>
+                @env.healthLabel match {
+                  case Some(health) => {
+                    @health
+                  }
+                  case None => {
+                    <span class="muted">Unknown</span>
+                  }
+                }
+              </td>
+              <td>
+                @env.previousArtifactId match {
+                  case Some(id) => {
+                    <code>@id</code>
+                  }
+                  case None => {
+                    <span class="muted">&mdash;</span>
+                  }
+                }
+              </td>
+              <td>
+                @env.checkedSha match {
+                  case Some(sha) => {
+                    <span class="monospace" title="@sha">@sha.take(7)</span>
+                  }
+                  case None => {
+                    <span class="muted">&mdash;</span>
+                  }
+                }
+              </td>
+              <td class="muted">@env.comparisonLabel</td>
+            </tr>
+            @for(note <- env.note){
+              <tr>
+                <td></td>
+                <td colspan="8" class="muted">@note</td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    }
+
+    <div class="head">Artifacts and versions</div>
+    @if(detail.artifacts.isEmpty){
+      <p class="muted">No artifacts have been reported for this target.</p>
+    } else {
+      <table class="table table-hover">
+        <thead>
+          <tr>
+            <th>Artifact</th>
+            <th>Release label</th>
+            <th>Source commit</th>
+            <th>Verification</th>
+            <th>Build</th>
+            <th>Created</th>
+            <th>Retained</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for(artifact <- detail.artifacts){
+            <tr>
+              <td>
+                <code>@artifact.artifactId</code>
+                @if(!artifact.available){
+                  <span class="label label-default">Not retained</span>
+                }
+              </td>
+              <td>
+                @artifact.releaseLabel match {
+                  case Some(label) => {
+                    @label
+                  }
+                  case None => {
+                    <span class="muted">&mdash;</span>
+                  }
+                }
+              </td>
+              <td>
+                <a href="@url(repository)/commit/@artifact.sourceSha" class="monospace">@artifact.shortSha</a>
+              </td>
+              <td>
+                <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
+                @for(summary <- artifact.verificationSummary.filter(_.trim.nonEmpty)){
+                  <div class="muted">@summary</div>
+                }
+                @artifact.verifiedAt match {
+                  case Some(date) => {
+                    <div class="muted">verified <span title="@datetime(date)">@datetimeAgo(date)</span></div>
+                  }
+                  case None => {}
+                }
+              </td>
+              <td>
+                @artifact.buildUrl match {
+                  case Some(link) => {
+                    <a href="@link" target="_blank" rel="noopener noreferrer">@artifact.buildId.getOrElse("Build log")</a>
+                  }
+                  case None => {
+                    @artifact.buildId match {
+                      case Some(id) => {
+                        <span class="monospace">@id</span>
+                      }
+                      case None => {
+                        <span class="muted">&mdash;</span>
+                      }
+                    }
+                  }
+                }
+              </td>
+              <td>
+                <span title="@datetime(artifact.createdAt)">@datetimeAgo(artifact.createdAt)</span>
+              </td>
+              <td>
+                @if(artifact.available){
+                  <span class="label label-success">Available</span>
+                } else {
+                  <span class="label label-default">Unavailable</span>
+                }
+              </td>
+            </tr>
+            @if(artifact.verifications.nonEmpty){
+              <tr>
+                <td></td>
+                <td colspan="6">
+                  <div class="muted strong">Verification evidence</div>
+                  <ul style="margin-bottom: 0;">
+                    @for(v <- artifact.verifications){
+                      <li>
+                        <span class="label @v.statusClass">@v.statusLabel</span>
+                        @for(suite <- v.suite){
+                          <span>@suite</span>
+                        }
+                        @for(summary <- v.summary){
+                          <span class="muted">&mdash; @summary</span>
+                        }
+                        @for(date <- v.completedAt){
+                          <span class="muted">(<span title="@datetime(date)">@datetimeAgo(date)</span>)</span>
+                        }
+                      </li>
+                    }
+                  </ul>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    }
+
+    <div class="head">Deployment operations</div>
+    @if(detail.operations.isEmpty){
+      <p class="muted">No operations have been recorded.</p>
+    } else {
+      <table class="table table-hover">
+        <thead>
+          <tr>
+            <th>Operation</th>
+            <th>When</th>
+            <th>Environment</th>
+            <th>Kind</th>
+            <th>Status</th>
+            <th>Requested artifact</th>
+            <th>Prior artifact</th>
+            <th>Actor</th>
+            <th>Reason / log</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for(op <- detail.operations){
+            <tr>
+              <td><code>@op.id</code></td>
+              <td><span title="@datetime(op.requestedAt)">@datetimeAgo(op.requestedAt)</span></td>
+              <td>@op.environment</td>
+              <td>@op.kindLabel</td>
+              <td><span class="label @op.statusClass">@op.statusLabel</span></td>
+              <td>
+                @op.requestedArtifactId match {
+                  case Some(id) => {
+                    <code>@id</code>
+                  }
+                  case None => {
+                    <span class="muted">&mdash;</span>
+                  }
+                }
+              </td>
+              <td>
+                @op.priorArtifactId match {
+                  case Some(id) => {
+                    <code>@id</code>
+                  }
+                  case None => {
+                    <span class="muted">&mdash;</span>
+                  }
+                }
+              </td>
+              <td>@op.actor</td>
+              <td>
+                @for(reason <- op.reason){
+                  <div>@reason</div>
+                }
+                @for(link <- op.logUrl){
+                  <div><a href="@link" target="_blank" rel="noopener noreferrer">Operation log</a></div>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+  }
+}
