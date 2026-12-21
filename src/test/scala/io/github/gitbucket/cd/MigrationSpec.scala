@@ -26,7 +26,9 @@ class MigrationSpec extends AnyFunSuite {
     "CD_ARTIFACT",
     "CD_VERIFICATION",
     "CD_ENVIRONMENT_STATE",
-    "CD_OPERATION"
+    "CD_OPERATION",
+    "CD_SERVICE_TOKEN",
+    "CD_ENVIRONMENT_LOCK"
   )
 
   test("Migration H2 creates the CD tables with empty defaults") {
@@ -42,6 +44,9 @@ class MigrationSpec extends AnyFunSuite {
         Using.resource(conn.createStatement().executeQuery(s"SELECT * FROM $table")) { rs =>
           assert(!rs.next(), s"$table should start empty")
         }
+      }
+      Using.resource(conn.createStatement().executeQuery("SELECT CLAIMED_BY FROM CD_OPERATION")) { rs =>
+        assert(!rs.next())
       }
     } finally {
       conn.close()

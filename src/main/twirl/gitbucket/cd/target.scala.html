@@ -1,9 +1,14 @@
 @(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
   detail: io.github.gitbucket.cd.view.TargetDetailView,
-  isOwner: Boolean)(implicit context: gitbucket.core.controller.Context)
+  isOwner: Boolean,
+  isSiteAdmin: Boolean,
+  info: Option[Any],
+  error: Option[Any])(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
 @gitbucket.core.html.main(s"${detail.target.displayName} - Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
+    @gitbucket.core.helper.html.information(info)
+    @gitbucket.core.helper.html.error(error)
     <div class="head" style="height: 24px;">
       <div class="pull-right">
         @if(isOwner){
@@ -46,7 +51,10 @@
       </div>
     </div>
 
-    <p class="muted">Read-only view. Promotion and rollback actions are not enabled in this version.</p>
+    <p class="muted">
+      Actions queue a pending operation for a trusted dispatcher to claim; the plugin itself never runs commands.
+      Only site administrators can request or cancel operations.
+    </p>
 
     <div class="head">Environment state</div>
     @if(detail.environments.isEmpty){
@@ -145,6 +153,54 @@
           }
         </tbody>
       </table>
+    }
+
+    @if(isSiteAdmin){
+      <div class="head">Administrator actions</div>
+      <p class="muted">
+        Select a verified, retained artifact and confirm the environment is still at the observed current artifact.
+        The request creates one pending operation per environment; a second request is rejected while an operation is active.
+      </p>
+      @if(detail.environments.isEmpty){
+        <p class="muted">No environments are configured for this target.</p>
+      }
+      @for(env <- detail.environments){
+        @defining(detail.artifacts.filter(_.eligibleForAction)){ eligible =>
+          <div class="panel panel-default">
+            <div class="panel-heading">
+              <strong>@env.environment</strong>
+              <span class="muted">
+                currently observed:
+                @if(env.artifactLabel.isDefined){ @env.artifactLabel.get } else { Unknown }
+              </span>
+            </div>
+            <div class="panel-body">
+              @if(eligible.isEmpty){
+                <p class="muted">No verified, retained artifacts are available for action.</p>
+              } else {
+                <form method="post" action="@url(repository)/deployments/@detail.target.targetKey/actions" class="form-inline" onsubmit="return confirm('Queue this operation for @env.environment?');">
+                  <input type="hidden" name="environment" value="@env.environment"/>
+                  <input type="hidden" name="expectedArtifactId" value="@env.artifactId.getOrElse("")"/>
+                  <input type="hidden" name="operationId" value="@java.util.UUID.randomUUID().toString"/>
+                  <input type="hidden" name="confirmed" value="true"/>
+                  <select name="artifact" class="form-control">
+                    @for(artifact <- eligible){
+                      <option value="@artifact.artifactId">@artifact.releaseLabel.getOrElse(artifact.artifactId) (@artifact.shortSha)</option>
+                    }
+                  </select>
+                  <input type="text" name="reason" class="form-control" placeholder="Reason (optional)"/>
+                  <button type="submit" name="kind" value="promote" class="btn btn-primary">Promote</button>
+                  <button type="submit" name="kind" value="rollback" class="btn btn-warning">Rollback</button>
+                </form>
+                <div class="muted" style="margin-top: 4px;">
+                  Confirmation is bound to the currently observed artifact:
+                  @if(env.artifactId.isDefined){ <code>@env.artifactId.get</code> } else { <span class="muted">none</span> }
+                </div>
+              }
+            </div>
+          </div>
+        }
+      }
     }
 
     <div class="head">Artifacts and versions</div>
@@ -300,13 +356,23 @@
                   }
                 }
               </td>
-              <td>@op.actor</td>
+              <td>
+                @op.actor
+                @for(claimer <- op.claimedBy){
+                  <div class="muted">claimed by <code>@claimer</code></div>
+                }
+              </td>
               <td>
                 @for(reason <- op.reason){
                   <div>@reason</div>
                 }
                 @for(link <- op.logUrl){
                   <div><a href="@link" target="_blank" rel="noopener noreferrer">Operation log</a></div>
+                }
+                @if(isSiteAdmin && op.isActive){
+                  <form method="post" action="@url(repository)/deployments/@detail.target.targetKey/operations/@op.id/cancel" style="display: inline;" onsubmit="return confirm('Cancel operation @op.id?');">
+                    <input type="submit" class="btn btn-xs btn-danger" value="Cancel"/>
+                  </form>
                 }
               </td>
             </tr>

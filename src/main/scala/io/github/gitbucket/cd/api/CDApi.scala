@@ -67,6 +67,27 @@ object CDApi {
     finishedAt: Option[Date]
   )
 
+  case class ActionRequest(
+    kind: String,
+    artifactId: String,
+    expectedCurrentArtifactId: Option[String],
+    confirmed: Boolean,
+    operationId: Option[String],
+    reason: Option[String]
+  )
+
+  case class DispatchClaimRequest(
+    target: Option[String],
+    environment: Option[String]
+  )
+
+  case class DispatchClaimResponse(
+    operation: OperationResponse,
+    target: TargetResponse,
+    requestedArtifact: Option[ArtifactResponse],
+    priorArtifact: Option[ArtifactResponse]
+  )
+
   case class TargetResponse(
     targetKey: String,
     displayName: String,
@@ -140,7 +161,8 @@ object CDApi {
     requestedAt: String,
     startedAt: Option[String],
     finishedAt: Option[String],
-    updatedAt: String
+    updatedAt: String,
+    claimedBy: Option[String]
   )
 
   case class TargetDetailResponse(
@@ -283,6 +305,34 @@ object CDApi {
     )
   }
 
+  def parseActionRequest(body: String): Either[String, ActionRequest] = {
+    for {
+      obj <- parseJsonObject(body)
+      kindRaw <- requiredString(obj, "kind")
+      kind <- enumValue("kind", kindRaw, OperationKinds)
+      artifactId <- requiredString(obj, "artifactId").flatMap(v => requireNoWhitespace(v, "artifactId", 255))
+      expectedCurrentArtifactId <- requiredNullableNoWhitespace(obj, "expectedCurrentArtifactId", 255)
+      confirmed <- requiredBoolean(obj, "confirmed")
+      _ <-
+        if (!confirmed) Left("'confirmed' must be true; explicit confirmation is required.")
+        else Right(())
+      operationId <- optionalNoWhitespace(obj, "operationId", 64)
+      reason <- optionalString(obj, "reason").flatMap(v => optionalTrimmed(v, "reason", 1000))
+    } yield ActionRequest(kind, artifactId, expectedCurrentArtifactId, confirmed, operationId, reason)
+  }
+
+  def parseDispatchClaimRequest(body: String): Either[String, DispatchClaimRequest] = {
+    for {
+      obj <- parseJsonObject(body)
+      target <- optionalKey(obj, "target")
+      environment <- optionalKey(obj, "environment")
+    } yield DispatchClaimRequest(target, environment)
+  }
+
+  def validateOperationId(raw: String): Either[String, String] = {
+    requireNoWhitespace(raw, "operationId", 64)
+  }
+
   // -------------------------------------------------------------------------------------------
   // Response construction
   // -------------------------------------------------------------------------------------------
@@ -370,7 +420,19 @@ object CDApi {
       requestedAt = iso(operation.requestedAt),
       startedAt = operation.startedAt.map(iso),
       finishedAt = operation.finishedAt.map(iso),
-      updatedAt = iso(operation.updatedAt)
+      updatedAt = iso(operation.updatedAt),
+      claimedBy = operation.claimedBy
+    )
+  }
+
+  def dispatchClaimResponse(
+    claimed: io.github.gitbucket.cd.service.CDActionService.ClaimedOperation
+  ): DispatchClaimResponse = {
+    DispatchClaimResponse(
+      operation = operationResponse(claimed.operation),
+      target = targetResponse(claimed.target, claimed.targetEnvironments),
+      requestedArtifact = claimed.requestedArtifact.map(artifactResponse),
+      priorArtifact = claimed.priorArtifact.map(artifactResponse)
     )
   }
 
@@ -422,8 +484,12 @@ object CDApi {
     }
   }
 
+  private def rawField(obj: JObject, name: String): Option[JValue] = {
+    obj.obj.find(_._1 == name).map(_._2)
+  }
+
   private def field(obj: JObject, name: String): Option[JValue] = {
-    obj.obj.find(_._1 == name).map(_._2).filterNot(v => v == JNothing || v == JNull)
+    rawField(obj, name).filterNot(v => v == JNothing || v == JNull)
   }
 
   private def requiredString(obj: JObject, name: String): Either[String, String] = {
@@ -442,11 +508,34 @@ object CDApi {
     }
   }
 
+  private def requiredBoolean(obj: JObject, name: String): Either[String, Boolean] = {
+    rawField(obj, name) match {
+      case None | Some(JNothing) | Some(JNull) => Left(s"'$name' is required.")
+      case Some(JBool(value)) => Right(value)
+      case Some(_) => Left(s"'$name' must be a boolean.")
+    }
+  }
+
   private def optionalBoolean(obj: JObject, name: String): Either[String, Option[Boolean]] = {
     field(obj, name) match {
       case None => Right(None)
       case Some(JBool(value)) => Right(Some(value))
       case Some(_) => Left(s"'$name' must be a boolean.")
+    }
+  }
+
+  private def requiredNullableNoWhitespace(obj: JObject, name: String, maxLength: Int): Either[String, Option[String]] = {
+    rawField(obj, name) match {
+      case None | Some(JNothing) =>
+        Left(s"'$name' is required (use null when there is no current artifact).")
+      case Some(JNull) =>
+        Right(None)
+      case Some(JString(value)) if value.trim.isEmpty =>
+        Right(None)
+      case Some(JString(value)) =>
+        requireNoWhitespace(value, name, maxLength).map(Some(_))
+      case Some(_) =>
+        Left(s"'$name' must be a string or null.")
     }
   }
 
@@ -514,6 +603,14 @@ object CDApi {
       case None => Right(None)
       case Some(raw) if raw.trim.isEmpty => Right(None)
       case Some(raw) => validateSha(name, raw).map(Some(_))
+    }
+  }
+
+  private def optionalKey(obj: JObject, name: String): Either[String, Option[String]] = {
+    optionalString(obj, name).flatMap {
+      case None => Right(None)
+      case Some(raw) if raw.trim.isEmpty => Right(None)
+      case Some(raw) => validateKey(name, raw).map(Some(_))
     }
   }
 

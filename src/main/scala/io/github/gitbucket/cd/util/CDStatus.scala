@@ -23,9 +23,15 @@ object CDStatus {
   val OperationRunning = "running"
   val OperationSucceeded = "succeeded"
   val OperationFailed = "failed"
+  val OperationCanceled = "canceled"
 
   // Operation kind
   val Deploy = "deploy"
   val Promote = "promote"
   val Rollback = "rollback"
+
+  // Service token scopes
+  val ScopeReport = "report"
+  val ScopeDispatch = "dispatch"
+  val KnownScopes = Set(ScopeReport, ScopeDispatch)
 }

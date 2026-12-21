@@ -25,6 +25,7 @@ trait CDOperationComponent { self: gitbucket.core.model.Profile =>
     val startedAt = column[java.util.Date]("STARTED_AT")
     val finishedAt = column[java.util.Date]("FINISHED_AT")
     val updatedAt = column[java.util.Date]("UPDATED_AT")
+    val claimedBy = column[String]("CLAIMED_BY")
     def * = (
       userName,
       repositoryName,
@@ -41,7 +42,8 @@ trait CDOperationComponent { self: gitbucket.core.model.Profile =>
       requestedAt,
       startedAt.?,
       finishedAt.?,
-      updatedAt
+      updatedAt,
+      claimedBy.?
     ) <> ((CDOperation.apply _).tupled, CDOperation.unapply)
   }
 }
@@ -62,5 +64,6 @@ case class CDOperation(
   requestedAt: java.util.Date,
   startedAt: Option[java.util.Date],
   finishedAt: Option[java.util.Date],
-  updatedAt: java.util.Date
+  updatedAt: java.util.Date,
+  claimedBy: Option[String] = None
 )

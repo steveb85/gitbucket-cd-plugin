@@ -3,7 +3,7 @@ package io.github.gitbucket.cd.view
 import java.util.Date
 
 import io.github.gitbucket.cd.model._
-import io.github.gitbucket.cd.util.{CDCompare, CDStatus}
+import io.github.gitbucket.cd.util.{CDActionPolicy, CDCompare, CDStatus}
 
 case class EnvironmentStateView(
   environment: String,
@@ -70,6 +70,7 @@ case class ArtifactView(
   buildId: Option[String],
   buildUrl: Option[String],
   available: Boolean,
+  eligibleForAction: Boolean,
   createdAt: Date,
   verifications: Seq[VerificationView]
 )
@@ -87,7 +88,9 @@ case class OperationView(
   priorArtifactId: Option[String],
   actor: String,
   reason: Option[String],
-  logUrl: Option[String]
+  logUrl: Option[String],
+  claimedBy: Option[String],
+  isActive: Boolean
 )
 
 case class TargetDetailView(
@@ -153,6 +156,7 @@ object CDViews {
     case CDStatus.OperationRunning => "Running"
     case CDStatus.OperationPending => "Pending"
     case CDStatus.RolledBack => "Rolled back"
+    case CDStatus.OperationCanceled => "Canceled"
     case CDStatus.Unknown | "" => "Unknown"
     case other => humanize(other)
   }
@@ -162,6 +166,7 @@ object CDViews {
     case CDStatus.OperationFailed => LabelDanger
     case CDStatus.OperationRunning | CDStatus.OperationPending => LabelWarning
     case CDStatus.RolledBack => LabelInfo
+    case CDStatus.OperationCanceled => LabelDefault
     case _ => LabelDefault
   }
 
@@ -272,6 +277,7 @@ object CDViews {
           buildId = artifact.buildId,
           buildUrl = safeUrl(artifact.buildUrl),
           available = artifact.available,
+          eligibleForAction = artifact.available && artifact.verificationStatus.trim.toLowerCase == CDStatus.Verified,
           createdAt = artifact.createdAt,
           verifications = verificationsByArtifact
             .getOrElse(artifact.artifactId, Nil)
@@ -439,7 +445,9 @@ object CDViews {
       priorArtifactId = operation.priorArtifactId,
       actor = operation.actor,
       reason = operation.reason.map(_.trim).filter(_.nonEmpty),
-      logUrl = safeUrl(operation.logUrl)
+      logUrl = safeUrl(operation.logUrl),
+      claimedBy = operation.claimedBy.map(_.trim).filter(_.nonEmpty),
+      isActive = CDActionPolicy.ActiveOperationStatuses.contains(operation.status)
     )
   }
 

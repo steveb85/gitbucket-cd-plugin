@@ -1,0 +1,132 @@
+@(tokens: Seq[io.github.gitbucket.cd.model.CDServiceToken],
+  newToken: Option[String],
+  info: Option[Any],
+  error: Option[Any])(implicit context: gitbucket.core.controller.Context)
+@import gitbucket.core.view.helpers._
+@gitbucket.core.html.main("CD access tokens") {
+  @gitbucket.core.admin.html.menu("cd") {
+    <div class="container">
+      <h1 class="system-settings-title">CD access tokens</h1>
+      @gitbucket.core.helper.html.information(info)
+      @gitbucket.core.helper.html.error(error)
+      @for(token <- newToken){
+        <div class="alert alert-warning">
+          <strong>New token (shown once):</strong>
+          <code style="word-break: break-all;">@token</code>
+          <div class="muted" style="margin-top: 6px;">
+            Copy it now. Send it as the <code>X-CD-Token</code> header. Only its SHA-256 hash is stored.
+          </div>
+        </div>
+      }
+
+      <div class="panel panel-default">
+        <div class="panel-heading strong">Create a repository-scoped token</div>
+        <div class="panel-body">
+          <p class="muted">
+            Service tokens are bound to one repository and only grant the selected API scopes.
+            <code>report</code> allows artifact, verification, environment state and operation reporting.
+            <code>dispatch</code> allows claiming pending operations. Site-administrator-only actions and
+            token management are never available to service tokens.
+          </p>
+          <form action="@context.path/admin/cd/tokens" method="POST" class="form-horizontal" autocomplete="off">
+            <div class="form-group">
+              <label class="control-label col-md-2" for="repository">Repository</label>
+              <div class="col-md-10">
+                <input type="text" id="repository" name="repository" class="form-control" placeholder="owner/repository"/>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="control-label col-md-2" for="label">Label</label>
+              <div class="col-md-10">
+                <input type="text" id="label" name="label" class="form-control" placeholder="e.g. core-backend-dispatcher"/>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="control-label col-md-2">Scopes</label>
+              <div class="col-md-10">
+                <label class="checkbox-inline">
+                  <input type="checkbox" name="scope" value="report"/> report
+                </label>
+                <label class="checkbox-inline">
+                  <input type="checkbox" name="scope" value="dispatch"/> dispatch
+                </label>
+              </div>
+            </div>
+            <div class="align-right">
+              <input type="submit" class="btn btn-success" value="Create token"/>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="panel panel-default">
+        <div class="panel-heading strong">Tokens</div>
+        <div class="panel-body">
+          @if(tokens.isEmpty){
+            <p class="muted">No CD service tokens have been created.</p>
+          } else {
+            <table class="table table-hover">
+              <thead>
+                <tr>
+                  <th>Repository</th>
+                  <th>Token ID</th>
+                  <th>Label</th>
+                  <th>Scopes</th>
+                  <th>Created</th>
+                  <th>Last used</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for(token <- tokens){
+                  <tr>
+                    <td>@token.userName/@token.repositoryName</td>
+                    <td><code>@token.tokenId</code></td>
+                    <td>@token.label</td>
+                    <td>
+                      @for(scope <- token.scopeSet.toSeq.sorted){
+                        <span class="label label-default">@scope</span>
+                      }
+                    </td>
+                    <td>
+                      <span title="@datetime(token.createdAt)">@datetimeAgo(token.createdAt)</span>
+                      <div class="muted">by @token.createdBy</div>
+                    </td>
+                    <td>
+                      @token.lastUsedAt match {
+                        case Some(date) => {
+                          <span title="@datetime(date)">@datetimeAgo(date)</span>
+                        }
+                        case None => {
+                          <span class="muted">Never</span>
+                        }
+                      }
+                    </td>
+                    <td>
+                      @if(token.revokedAt.isDefined){
+                        <span class="label label-default">Revoked</span>
+                      } else {
+                        <span class="label label-success">Active</span>
+                      }
+                    </td>
+                    <td class="text-right">
+                      @if(token.revokedAt.isEmpty){
+                        <form method="post" action="@context.path/admin/cd/tokens/revoke" style="display: inline;" onsubmit="return confirm('Revoke this token?');">
+                          <input type="hidden" name="owner" value="@token.userName"/>
+                          <input type="hidden" name="repository" value="@token.repositoryName"/>
+                          <input type="hidden" name="tokenId" value="@token.tokenId"/>
+                          <input type="submit" class="btn btn-sm btn-danger" value="Revoke"/>
+                        </form>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      </div>
+    </div>
+  }
+}

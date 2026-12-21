@@ -2,8 +2,9 @@
 # Small helper for the GitBucket CD plugin reporting API (/api/cd/v1).
 #
 # Connection:
-#   CD_URL   GitBucket base URL (default: http://localhost:8080)
-#   CD_TOKEN GitBucket access token (sent as "Authorization: token ...")
+#   CD_URL           GitBucket base URL (default: http://localhost:8080)
+#   CD_SERVICE_TOKEN repository-scoped CD service token (sent as "X-CD-Token")
+#     or CD_TOKEN GitBucket access token (sent as "Authorization: token ...")
 #     or CD_USER / CD_PASS for basic authentication (default: root / root)
 # Target:
 #   CD_REPO  owner/repository (required)
@@ -31,7 +32,9 @@ command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 api() {
   local method="$1" path="$2" body="${3:-}"
   local auth=()
-  if [ -n "${CD_TOKEN:-}" ]; then
+  if [ -n "${CD_SERVICE_TOKEN:-}" ]; then
+    auth=(-H "X-CD-Token: ${CD_SERVICE_TOKEN}")
+  elif [ -n "${CD_TOKEN:-}" ]; then
     auth=(-H "Authorization: token ${CD_TOKEN}")
   else
     auth=(-u "${CD_USER:-root}:${CD_PASS:-root}")

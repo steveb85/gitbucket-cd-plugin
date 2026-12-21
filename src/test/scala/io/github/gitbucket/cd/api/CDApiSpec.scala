@@ -192,6 +192,41 @@ class CDApiSpec extends AnyFunSuite {
     ).left.exists(_.contains("finishedAt")))
   }
 
+  test("action request requires explicit confirmation, kind, artifact and expected current state") {
+    val base =
+      """{"kind":"promote","artifactId":"sha256:abc","expectedCurrentArtifactId":"sha256:old","confirmed":true,"operationId":"op-1","reason":" promote "}"""
+    assert(CDApi.parseActionRequest(base) == Right(CDApi.ActionRequest(
+      kind = "promote",
+      artifactId = "sha256:abc",
+      expectedCurrentArtifactId = Some("sha256:old"),
+      confirmed = true,
+      operationId = Some("op-1"),
+      reason = Some("promote")
+    )))
+    assert(CDApi.parseActionRequest(base.replace("\"sha256:old\"", "null")).exists(_.expectedCurrentArtifactId.isEmpty))
+    assert(CDApi.parseActionRequest(base.replace("\"sha256:old\"", "\"\"")).exists(_.expectedCurrentArtifactId.isEmpty))
+    assert(CDApi.parseActionRequest(base.replace(",\"confirmed\":true", "")).left.exists(_.contains("confirmed")))
+    assert(CDApi.parseActionRequest(base.replace("\"confirmed\":true", "\"confirmed\":false")).left.exists(_.contains("confirmed")))
+    assert(CDApi.parseActionRequest(base.replace(",\"expectedCurrentArtifactId\":\"sha256:old\"", "")).left.exists(_.contains("expectedCurrentArtifactId")))
+    assert(CDApi.parseActionRequest(base.replace("promote", "redeploy")).left.exists(_.contains("kind")))
+    assert(CDApi.parseActionRequest(base.replace("\"op-1\"", "\"has space\"")).left.exists(_.contains("operationId")))
+  }
+
+  test("dispatch claim request filters are optional and validated") {
+    assert(CDApi.parseDispatchClaimRequest("{}") == Right(CDApi.DispatchClaimRequest(None, None)))
+    assert(CDApi.parseDispatchClaimRequest("""{"target":"core-be","environment":"sandpit"}""") ==
+      Right(CDApi.DispatchClaimRequest(Some("core-be"), Some("sandpit"))))
+    assert(CDApi.parseDispatchClaimRequest("""{"environment":"Sandpit"}""").left.exists(_.contains("environment")))
+    assert(CDApi.parseDispatchClaimRequest("""{"target":"has space"}""").isLeft)
+  }
+
+  test("validateOperationId enforces non-empty whitespace-free values up to 64 characters") {
+    assert(CDApi.validateOperationId(" op-1 ") == Right("op-1"))
+    assert(CDApi.validateOperationId("has space").isLeft)
+    assert(CDApi.validateOperationId("").isLeft)
+    assert(CDApi.validateOperationId("x" * 65).isLeft)
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Response builders
   // ---------------------------------------------------------------------------------------------
@@ -217,9 +252,10 @@ class CDApiSpec extends AnyFunSuite {
     val state = CDEnvironmentState("root", "repo", "core-be", "sandpit", Some("sha256:abc"), Some("abcdef1"), "current", Some("healthy"), None, None, Some(date), date, None)
     assert(CDApi.stateResponse(state).observedAt.contains("2026-12-21T17:00:00Z"))
 
-    val op = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "deploy", "succeeded", Some("sha256:abc"), None, "root", Some("initial"), Some("https://example.com/log"), date, Some(date), Some(date), date)
+    val op = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "deploy", "succeeded", Some("sha256:abc"), None, "root", Some("initial"), Some("https://example.com/log"), date, Some(date), Some(date), date, Some("token:t1 (dispatcher)"))
     val opJson = CDApi.operationResponse(op)
     assert(opJson.finishedAt.contains("2026-12-21T17:00:00Z"))
+    assert(opJson.claimedBy.contains("token:t1 (dispatcher)"))
     assert(CDApi.toJson(Seq(targetJson)).startsWith("["))
     assert(CDApi.errorJson("bad").contains("bad"))
   }

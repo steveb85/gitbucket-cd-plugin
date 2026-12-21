@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<changeSet>
+  <!--================================================================================================-->
+  <!-- CD_SERVICE_TOKEN: repository-scoped machine identities for reporting/dispatch                   -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_SERVICE_TOKEN">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="TOKEN_ID" type="varchar(64)" nullable="false"/>
+    <column name="LABEL" type="varchar(200)" nullable="false"/>
+    <column name="TOKEN_HASH" type="varchar(128)" nullable="false"/>
+    <column name="SCOPES" type="varchar(200)" nullable="false"/>
+    <column name="CREATED_BY" type="varchar(100)" nullable="false"/>
+    <column name="CREATED_AT" type="datetime" nullable="false"/>
+    <column name="LAST_USED_AT" type="datetime" nullable="true"/>
+    <column name="REVOKED_AT" type="datetime" nullable="true"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_SERVICE_TOKEN_PK" tableName="CD_SERVICE_TOKEN"
+    columnNames="USER_NAME, REPOSITORY_NAME, TOKEN_ID"/>
+  <createIndex indexName="IDX_CD_SERVICE_TOKEN_HASH" tableName="CD_SERVICE_TOKEN" unique="true">
+    <column name="TOKEN_HASH"/>
+  </createIndex>
+
+  <!--================================================================================================-->
+  <!-- CD_ENVIRONMENT_LOCK: per target/environment operation serialization                            -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_ENVIRONMENT_LOCK">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="false"/>
+    <column name="ENVIRONMENT_KEY" type="varchar(100)" nullable="false"/>
+    <column name="OPERATION_ID" type="varchar(64)" nullable="false"/>
+    <column name="ACQUIRED_AT" type="datetime" nullable="false"/>
+    <column name="UPDATED_AT" type="datetime" nullable="false"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_ENV_LOCK_PK" tableName="CD_ENVIRONMENT_LOCK"
+    columnNames="USER_NAME, REPOSITORY_NAME, TARGET_KEY, ENVIRONMENT_KEY"/>
+
+  <!--================================================================================================-->
+  <!-- CD_OPERATION: dispatcher identity audit                                                        -->
+  <!--================================================================================================-->
+  <addColumn tableName="CD_OPERATION">
+    <column name="CLAIMED_BY" type="varchar(200)" nullable="true"/>
+  </addColumn>
+</changeSet>

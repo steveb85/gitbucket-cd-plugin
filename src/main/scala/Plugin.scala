@@ -17,7 +17,9 @@ class Plugin extends gitbucket.core.plugin.Plugin {
   override val versions: List[Version] = List(
     new Version("0.1.0",
       new LiquibaseMigration("update/gitbucket-cd_0.1.0.xml")),
-    new Version("0.2.0")
+    new Version("0.2.0"),
+    new Version("0.3.0",
+      new LiquibaseMigration("update/gitbucket-cd_0.3.0.xml"))
   )
 
   override val controllers = Seq(
@@ -33,5 +35,9 @@ class Plugin extends gitbucket.core.plugin.Plugin {
   override val repositorySettingTabs = Seq(
     (repository: RepositoryInfo, context: Context) =>
       Some(Link("deployments", "Deployments", "settings/deployments"))
+  )
+
+  override val systemSettingMenus: Seq[(Context) => Option[Link]] = Seq(
+    (ctx: Context) => Some(Link("cd", "CD Tokens", "admin/cd", Some("key")))
   )
 }

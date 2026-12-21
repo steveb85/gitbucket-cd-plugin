@@ -173,6 +173,29 @@ class CDViewsSpec extends AnyFunSuite {
     assert(view.operations.head.statusLabel == "Failed")
     assert(view.operations.head.logUrl.contains("https://log"))
     assert(view.artifacts.head.available)
+    assert(view.artifacts.head.eligibleForAction)
+  }
+
+  test("artifacts are only eligible for action when verified and retained, and active operations expose claimedBy") {
+    val verified = artifact()
+    val unverified = artifact(id = "sha256:pending", status = "pending")
+    val unavailable = artifact(id = "sha256:gone", available = false)
+    val pendingOp = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "promote", "running", Some("sha256:abc"), None, "root", None, None, now, Some(now), None, now, Some("token:t1 (dispatcher)"))
+    val canceledOp = pendingOp.copy(operationId = "op-2", status = "canceled", claimedBy = None)
+    val view = CDViews.detail(
+      target = target(),
+      targetEnvironments = Seq("sandpit"),
+      targetStates = Nil,
+      artifacts = Seq(verified, unverified, unavailable),
+      verifications = Nil,
+      operations = Seq(pendingOp, canceledOp),
+      compare = unknownCompare
+    )
+    assert(view.artifacts.find(_.artifactId == "sha256:abc").exists(_.eligibleForAction))
+    assert(!view.artifacts.find(_.artifactId == "sha256:pending").exists(_.eligibleForAction))
+    assert(!view.artifacts.find(_.artifactId == "sha256:gone").exists(_.eligibleForAction))
+    assert(view.operations.find(_.id == "op-1").exists(op => op.isActive && op.claimedBy.contains("token:t1 (dispatcher)")))
+    assert(view.operations.find(_.id == "op-2").exists(op => !op.isActive && op.statusLabel == "Canceled"))
   }
 
   test("status labels and classes handle unknown and unexpected values conservatively") {
