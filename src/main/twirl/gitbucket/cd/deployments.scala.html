@@ -1,11 +1,15 @@
 @(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
   overview: io.github.gitbucket.cd.view.OverviewView,
-  isOwner: Boolean)(implicit context: gitbucket.core.controller.Context)
+  isOwner: Boolean,
+  canManualActions: Boolean)(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
 @gitbucket.core.html.main(s"Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     <div class="head" style="height: 24px;">
       <div class="pull-right">
+        <a href="@url(repository)/deployments/runs" class="btn btn-sm btn-default">
+          <i class="octicon octicon-list-unordered"></i> Run history
+        </a>
         @if(isOwner){
           <a href="@url(repository)/settings/deployments" class="btn btn-sm btn-default">
             <i class="octicon octicon-gear"></i> Configure targets
@@ -47,9 +51,6 @@
                 <a href="@url(repository)/deployments/@row.target.targetKey" class="strong">@row.target.displayName</a>
                 <div class="muted"><code>@row.target.targetKey</code></div>
                 <div class="muted">integration: <code>@row.target.integrationRef</code></div>
-                @if(row.target.adapter.nonEmpty){
-                  <div class="muted">adapter: <code>@row.target.adapter</code></div>
-                }
               </td>
               @for(cell <- row.cells){
                 <td>

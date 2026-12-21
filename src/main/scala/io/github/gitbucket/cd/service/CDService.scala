@@ -8,6 +8,10 @@ import io.github.gitbucket.cd.util.CDStatus
 
 trait CDService { self: AccountService with RepositoryService =>
 
+  // ---------------------------------------------------------------------------------------------
+  // Targets and environments
+  // ---------------------------------------------------------------------------------------------
+
   def loadCDTargets(userName: String, repositoryName: String)(implicit s: Session): Seq[CDTarget] = {
     CDTargets
       .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
@@ -88,6 +92,13 @@ trait CDService { self: AccountService with RepositoryService =>
           t.targetKey === targetKey.bind
       )
       .delete
+    CDEnvironmentLocks
+      .filter(t =>
+        t.userName === userName.bind &&
+          t.repositoryName === repositoryName.bind &&
+          t.targetKey === targetKey.bind
+      )
+      .delete
     CDTargets
       .filter(t =>
         t.userName === userName.bind &&
@@ -96,6 +107,112 @@ trait CDService { self: AccountService with RepositoryService =>
       )
       .delete
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // CD runner configuration
+  // ---------------------------------------------------------------------------------------------
+
+  def loadCDConfig(userName: String, repositoryName: String)(implicit s: Session): Option[CDConfig] = {
+    CDConfigs
+      .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
+      .firstOption
+  }
+
+  def saveCDConfig(config: CDConfig)(implicit s: Session): Unit = {
+    CDConfigs.insertOrUpdate(config)
+  }
+
+  def deleteCDConfig(userName: String, repositoryName: String)(implicit s: Session): Unit = {
+    CDConfigs
+      .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
+      .delete
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // CD runs
+  // ---------------------------------------------------------------------------------------------
+
+  def loadCDRuns(userName: String, repositoryName: String)(implicit s: Session): Seq[CDRun] = {
+    val cores = CDRuns
+      .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
+      .list
+    val details = CDRunDetails
+      .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
+      .list
+      .map(detail => detail.runNumber -> detail)
+      .toMap
+    cores.flatMap(core => details.get(core.runNumber).map(detail => CDRun.join(core, detail)))
+      .sortBy(_.runNumber)
+      .reverse
+  }
+
+  def loadCDRun(userName: String, repositoryName: String, runNumber: Int)(implicit s: Session): Option[CDRun] = {
+    val core = CDRuns
+      .filter(t =>
+        t.userName === userName.bind &&
+          t.repositoryName === repositoryName.bind &&
+          t.runNumber === runNumber.bind
+      )
+      .firstOption
+    core.flatMap { coreRow =>
+      CDRunDetails
+        .filter(t =>
+          t.userName === userName.bind &&
+            t.repositoryName === repositoryName.bind &&
+            t.runNumber === runNumber.bind
+        )
+        .firstOption
+        .map(detail => CDRun.join(coreRow, detail))
+    }
+  }
+
+  private def joinCDRuns(cores: Seq[CDRunCore])(implicit s: Session): Seq[CDRun] = {
+    cores.groupBy(core => (core.userName, core.repositoryName)).toSeq.flatMap { case ((userName, repositoryName), groupCores) =>
+      val details = CDRunDetails
+        .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
+        .list
+        .map(detail => detail.runNumber -> detail)
+        .toMap
+      groupCores.flatMap(core => details.get(core.runNumber).map(detail => CDRun.join(core, detail)))
+    }.sortBy(run => (run.queuedTime.getTime, run.runNumber))
+  }
+
+  def loadCDWaitingRuns()(implicit s: Session): Seq[CDRun] = {
+    val cores = CDRuns
+      .filter(_.status === CDStatus.RunWaiting.bind)
+      .list
+      .sortBy(core => (core.runNumber, core.userName, core.repositoryName))
+    joinCDRuns(cores)
+  }
+
+  def loadCDInterruptedRuns()(implicit s: Session): Seq[CDRun] = {
+    val cores = CDRuns
+      .filter(t => t.status === CDStatus.RunQueued.bind || t.status === CDStatus.RunRunning.bind)
+      .list
+    joinCDRuns(cores)
+  }
+
+  def loadCDRunByOperation(userName: String, repositoryName: String, operationId: String)(implicit s: Session): Option[CDRun] = {
+    val cores = CDRuns
+      .filter(t =>
+        t.userName === userName.bind &&
+          t.repositoryName === repositoryName.bind &&
+          t.operationId === operationId.bind
+      )
+      .list
+      .sortBy(_.runNumber)
+    joinCDRuns(cores).lastOption
+  }
+
+  def saveCDRun(run: CDRun)(implicit s: Session): Unit = {
+    val (core, detail) = CDRun.split(run)
+    CDRuns.insertOrUpdate(core)
+    CDRunDetails.insertOrUpdate(detail)
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Artifacts, verification evidence and observed state
+  // ---------------------------------------------------------------------------------------------
 
   def loadCDArtifacts(userName: String, repositoryName: String, targetKey: String)(implicit s: Session): Seq[CDArtifact] = {
     CDArtifacts
@@ -139,6 +256,18 @@ trait CDService { self: AccountService with RepositoryService =>
       .firstOption
   }
 
+  def loadCDOperations(userName: String, repositoryName: String, targetKey: String)(implicit s: Session): Seq[CDOperation] = {
+    CDOperations
+      .filter(t =>
+        t.userName === userName.bind &&
+          t.repositoryName === repositoryName.bind &&
+          t.targetKey === targetKey.bind
+      )
+      .list
+      .sortBy(o => (o.requestedAt.getTime, o.operationId))
+      .reverse
+  }
+
   def loadCDOperation(userName: String, repositoryName: String, operationId: String)(implicit s: Session): Option[CDOperation] = {
     CDOperations
       .filter(t =>
@@ -148,6 +277,10 @@ trait CDService { self: AccountService with RepositoryService =>
       )
       .firstOption
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // Service tokens
+  // ---------------------------------------------------------------------------------------------
 
   def loadCDServiceTokens(userName: String, repositoryName: String)(implicit s: Session): Seq[CDServiceToken] = {
     CDServiceTokens
@@ -192,6 +325,21 @@ trait CDService { self: AccountService with RepositoryService =>
     }
   }
 
+  def revokeCDServiceTokensByLabel(
+    userName: String,
+    repositoryName: String,
+    label: String,
+    now: java.util.Date
+  )(implicit s: Session): Unit = {
+    loadCDServiceTokens(userName, repositoryName)
+      .filter(token => token.label == label && token.revokedAt.isEmpty)
+      .foreach(token => saveCDServiceToken(token.copy(revokedAt = Some(now))))
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Locks
+  // ---------------------------------------------------------------------------------------------
+
   def loadCDTargetForUpdate(userName: String, repositoryName: String, targetKey: String)(implicit s: Session): Option[CDTarget] = {
     CDTargets
       .filter(t =>
@@ -230,46 +378,10 @@ trait CDService { self: AccountService with RepositoryService =>
       .delete
   }
 
-  def loadCDPendingOperations(userName: String, repositoryName: String)(implicit s: Session): Seq[CDOperation] = {
-    CDOperations
-      .filter(t =>
-        t.userName === userName.bind &&
-          t.repositoryName === repositoryName.bind &&
-          t.status === CDStatus.OperationPending.bind
-      )
-      .list
-      .sortBy(o => (o.requestedAt.getTime, o.operationId))
-  }
+  // ---------------------------------------------------------------------------------------------
+  // Save helpers
+  // ---------------------------------------------------------------------------------------------
 
-  def loadCDPendingOperationForUpdate(
-    userName: String,
-    repositoryName: String,
-    operationId: String
-  )(implicit s: Session): Option[CDOperation] = {
-    CDOperations
-      .filter(t =>
-        t.userName === userName.bind &&
-          t.repositoryName === repositoryName.bind &&
-          t.operationId === operationId.bind &&
-          t.status === CDStatus.OperationPending.bind
-      )
-      .forUpdate
-      .firstOption
-  }
-
-  def loadCDOperations(userName: String, repositoryName: String, targetKey: String)(implicit s: Session): Seq[CDOperation] = {
-    CDOperations
-      .filter(t =>
-        t.userName === userName.bind &&
-          t.repositoryName === repositoryName.bind &&
-          t.targetKey === targetKey.bind
-      )
-      .list
-      .sortBy(o => (o.requestedAt.getTime, o.operationId))
-      .reverse
-  }
-
-  // Ingestion primitives for the future reporting contract and for seeding tests.
   def saveCDArtifact(artifact: CDArtifact)(implicit s: Session): Unit = {
     CDArtifacts.insertOrUpdate(artifact)
   }
@@ -284,5 +396,39 @@ trait CDService { self: AccountService with RepositoryService =>
 
   def saveCDOperation(operation: CDOperation)(implicit s: Session): Unit = {
     CDOperations.insertOrUpdate(operation)
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Repository lifecycle cleanup
+  // ---------------------------------------------------------------------------------------------
+
+  def deleteCDRepositoryData(userName: String, repositoryName: String)(implicit s: Session): Unit = {
+    CDRunDetails.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDRuns.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDConfigs.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDVerifications.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDArtifacts.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDEnvironmentStates.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDOperations.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDEnvironmentLocks.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDServiceTokens.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDTargetEnvironments.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+    CDTargets.filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind).delete
+  }
+
+  def renameCDRepositoryData(userName: String, oldRepositoryName: String, newRepositoryName: String)(implicit s: Session): Unit = {
+    def predicate(userNameColumn: Rep[String], repoColumn: Rep[String]) =
+      userNameColumn === userName.bind && repoColumn === oldRepositoryName.bind
+    CDRunDetails.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDRuns.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDConfigs.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDVerifications.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDArtifacts.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDEnvironmentStates.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDOperations.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDEnvironmentLocks.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDServiceTokens.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDTargetEnvironments.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
+    CDTargets.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
   }
 }

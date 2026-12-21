@@ -23,10 +23,10 @@
         <div class="panel-heading strong">Create a repository-scoped token</div>
         <div class="panel-body">
           <p class="muted">
-            Service tokens are bound to one repository and only grant the selected API scopes.
-            <code>report</code> allows artifact, verification, environment state and operation reporting.
-            <code>dispatch</code> allows claiming pending operations. Site-administrator-only actions and
-            token management are never available to service tokens.
+            Service tokens are bound to one repository. The <code>report</code> scope allows artifact,
+            verification, environment state and operation reporting (for example from a deploy script running in
+            a GitBucket CI build). Site-administrator-only actions, executor configuration and token management are
+            never available to service tokens.
           </p>
           <form action="@context.path/admin/cd/tokens" method="POST" class="form-horizontal" autocomplete="off">
             <div class="form-group">
@@ -45,10 +45,7 @@
               <label class="control-label col-md-2">Scopes</label>
               <div class="col-md-10">
                 <label class="checkbox-inline">
-                  <input type="checkbox" name="scope" value="report"/> report
-                </label>
-                <label class="checkbox-inline">
-                  <input type="checkbox" name="scope" value="dispatch"/> dispatch
+                  <input type="checkbox" name="scope" value="report" checked/> report
                 </label>
               </div>
             </div>

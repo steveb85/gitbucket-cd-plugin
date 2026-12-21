@@ -1,0 +1,102 @@
+@(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
+  run: io.github.gitbucket.cd.model.CDRun,
+  log: String,
+  canManualActions: Boolean)(implicit context: gitbucket.core.controller.Context)
+@import gitbucket.core.view.helpers._
+@import io.github.gitbucket.cd.view.CDViews
+@gitbucket.core.html.main(s"Deployment run #${run.runNumber} - ${repository.owner}/${repository.name}", Some(repository)) {
+  @gitbucket.core.html.menu("deployments", repository) {
+    <div id="cd-run-app">
+      <div class="head" style="height: 24px;">
+        <div class="pull-right">
+          @if(canManualActions && (run.status == "waiting" || run.status == "queued" || run.status == "running")){
+            <form method="post" action="@url(repository)/deployments/runs/@run.runNumber/cancel" style="display: inline;" onsubmit="return confirm('Cancel run #@run.runNumber?');">
+              <input type="submit" class="btn btn-sm btn-danger" value="Cancel run"/>
+            </form>
+          }
+          <a href="@url(repository)/deployments/runs" class="btn btn-sm btn-default">All runs</a>
+        </div>
+        <a href="@url(repository)/deployments">Deployments</a> / <a href="@url(repository)/deployments/runs">Runs</a> / #@run.runNumber
+      </div>
+      <div class="panel panel-default">
+        <div class="panel-body">
+          <div class="row">
+            <div class="col-md-6">
+              <dl class="dl-horizontal" style="margin-bottom: 0;">
+                <dt>Status</dt>
+                <dd><span id="cd-run-status" class="label @CDViews.runStatusClass(run.status)">@CDViews.runStatusLabel(run.status)</span></dd>
+                <dt>Trigger</dt>
+                <dd>@CDViews.runTriggerLabel(run.triggerType) / @CDViews.runActionLabel(run.action)</dd>
+                <dt>Branch / Tag</dt>
+                <dd><code>@run.buildBranch</code></dd>
+                <dt>Commit</dt>
+                <dd><a href="@url(repository)/commit/@run.sha" class="monospace">@run.sha.take(7)</a></dd>
+                @if(run.pullRequestId.isDefined){
+                  <dt>Pull request</dt>
+                  <dd><a href="@url(repository)/pull/@run.pullRequestId.get">PR #@run.pullRequestId.get</a> @run.pullRequestTitle.getOrElse("")</dd>
+                }
+                @if(run.releaseTag.isDefined){
+                  <dt>Release</dt>
+                  <dd><code>@run.releaseTag.get</code> @run.releaseName.getOrElse("")</dd>
+                }
+              </dl>
+            </div>
+            <div class="col-md-6">
+              <dl class="dl-horizontal" style="margin-bottom: 0;">
+                <dt>Actor</dt>
+                <dd>@run.actor</dd>
+                @if(run.targetKey.isDefined){
+                  <dt>Target</dt>
+                  <dd><code>@run.targetKey.get</code>@for(env <- run.environmentKey){ / <code>@env</code> }</dd>
+                }
+                @if(run.artifactId.isDefined){
+                  <dt>Artifact</dt>
+                  <dd><code>@run.artifactId.get</code></dd>
+                }
+                @if(run.requiredContexts.isDefined && run.requiredContexts.get.nonEmpty){
+                  <dt>Required checks</dt>
+                  <dd><code>@run.requiredContexts.get</code></dd>
+                }
+                <dt>Queued</dt>
+                <dd>@datetime(run.queuedTime)</dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="head">Deployment log</div>
+      <pre class="pre-scrollable" id="cd-run-log" style="max-height: 500px; white-space: pre-wrap;">@log</pre>
+    </div>
+    <script>
+    (function(){
+      var terminal = @if(run.status == "success" || run.status == "failure" || run.status == "canceled"){ true } else { false };
+      var logEl = document.getElementById('cd-run-log');
+      var statusEl = document.getElementById('cd-run-status');
+      function labelClass(label){
+        if(label == 'Success') return 'label-success';
+        if(label == 'Failure') return 'label-danger';
+        if(label == 'Canceled' || label == 'Unknown') return 'label-default';
+        return 'label-warning';
+      }
+      if(!terminal){
+        var timer = setInterval(function(){
+          $.getJSON('@url(repository)/deployments/runs/@run.runNumber/output', function(data){
+            if(data.output !== undefined){
+              logEl.textContent = data.output;
+              logEl.scrollTop = logEl.scrollHeight;
+            }
+            if(data.statusLabel !== undefined){
+              statusEl.textContent = data.statusLabel;
+              statusEl.className = 'label ' + labelClass(data.statusLabel);
+            }
+            if(data.finished === true){
+              clearInterval(timer);
+              window.location.reload();
+            }
+          });
+        }, 1500);
+      }
+    })();
+    </script>
+  }
+}

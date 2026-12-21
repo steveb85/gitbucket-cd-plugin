@@ -15,7 +15,6 @@ trait CDTargetComponent { self: gitbucket.core.model.Profile =>
     val targetKey = column[String]("TARGET_KEY", O PrimaryKey)
     val displayName = column[String]("DISPLAY_NAME")
     val integrationRef = column[String]("INTEGRATION_REF")
-    val adapter = column[String]("ADAPTER")
     val description = column[String]("DESCRIPTION")
     val position = column[Int]("POSITION")
     val createdAt = column[java.util.Date]("CREATED_AT")
@@ -26,7 +25,6 @@ trait CDTargetComponent { self: gitbucket.core.model.Profile =>
       targetKey,
       displayName,
       integrationRef,
-      adapter,
       description.?,
       position,
       createdAt,
@@ -51,7 +49,6 @@ case class CDTarget(
   targetKey: String,
   displayName: String,
   integrationRef: String,
-  adapter: String,
   description: Option[String],
   position: Int,
   createdAt: java.util.Date,

@@ -3,27 +3,54 @@ package io.github.gitbucket.cd.util
 object CDValidation {
 
   val KeyPattern = "^[a-z0-9][a-z0-9_-]{0,63}$".r
+  val FilePathPattern = "^[A-Za-z0-9._/-]+$".r
+  val ContextPattern = "^[A-Za-z0-9][A-Za-z0-9_./-]{0,99}$".r
   val MaxEnvironments = 20
+  val MaxScriptLength = 100000
+  val ActionKinds: Set[String] = Set(CDStatus.Deploy, CDStatus.Promote, CDStatus.Rollback)
+  val ExecutorTypes: Set[String] = Set("script", "file")
 
   case class TargetInput(
     targetKey: String,
     displayName: String,
     integrationRef: String,
-    adapter: String,
-    environments: String,
-    description: Option[String]
+    description: Option[String],
+    environments: String
   )
 
   case class ValidatedTarget(
     targetKey: String,
     displayName: String,
     integrationRef: String,
-    adapter: String,
-    environments: Seq[String],
-    description: Option[String]
+    description: Option[String],
+    environments: Seq[String]
+  )
+
+  case class ConfigInput(
+    executorType: String,
+    executorValue: String,
+    requiredContexts: String
+  )
+
+  case class ValidatedConfig(
+    executorType: String,
+    executorValue: String,
+    requiredContexts: String,
+    requiredContextsSeq: Seq[String]
   )
 
   def parseEnvironments(value: String): Seq[String] = {
+    Option(value)
+      .getOrElse("")
+      .split(",")
+      .iterator
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .toSeq
+      .distinct
+  }
+
+  def parseRequiredContexts(value: String): Seq[String] = {
     Option(value)
       .getOrElse("")
       .split(",")
@@ -58,14 +85,9 @@ object CDValidation {
       errors += "Integration ref must be 200 characters or less."
     }
 
-    val adapter = Option(input.adapter).getOrElse("").trim
-    if (adapter.length > 200) {
-      errors += "Adapter must be 200 characters or less."
-    }
-
     val environments = parseEnvironments(input.environments)
     if (environments.isEmpty) {
-      errors += "At least one environment is required (comma-separated, e.g. sandpit, live)."
+      errors += "At least one environment is required (comma-separated, e.g. sandpit, production)."
     } else if (environments.length > MaxEnvironments) {
       errors += s"A target can have at most $MaxEnvironments environments."
     } else {
@@ -84,7 +106,49 @@ object CDValidation {
     if (errors.nonEmpty) {
       Left(errors.toSeq)
     } else {
-      Right(ValidatedTarget(targetKey, displayName, integrationRef, adapter, environments, description))
+      Right(ValidatedTarget(targetKey, displayName, integrationRef, description, environments))
+    }
+  }
+
+  def validateConfig(input: ConfigInput): Either[Seq[String], ValidatedConfig] = {
+    val errors = scala.collection.mutable.ArrayBuffer.empty[String]
+
+    val executorType = Option(input.executorType).getOrElse("").trim.toLowerCase
+    if (!ExecutorTypes.contains(executorType)) {
+      errors += "Executor type must be 'script' or 'file'."
+    }
+
+    val executorValue = Option(input.executorValue).getOrElse("").trim
+    if (executorValue.isEmpty) {
+      errors += "Script or file path is required."
+    } else if (executorType == "script" && executorValue.length > MaxScriptLength) {
+      errors += s"Inline script must be $MaxScriptLength characters or less."
+    } else if (executorType == "file") {
+      val validPath =
+        executorValue.length <= 500 &&
+          FilePathPattern.pattern.matcher(executorValue).matches() &&
+          !executorValue.startsWith("/") &&
+          !executorValue.split("/").contains("..")
+      if (!validPath) {
+        errors += "File executor value must be a repository-relative path using letters, digits, '.', '_', '-' and '/' without '..'."
+      }
+    }
+
+    val contexts = parseRequiredContexts(input.requiredContexts)
+    if (input.requiredContexts.length > 500) {
+      errors += "Required status contexts must be 500 characters or less."
+    }
+    contexts.filterNot(ctx => ContextPattern.pattern.matcher(ctx).matches()).foreach { ctx =>
+      errors += s"Required status context '$ctx' must start with a letter or digit and contain only letters, digits, '/', '.', '_' and '-' (max 100 characters)."
+    }
+    if (contexts.contains(CDStatus.StatusContext)) {
+      errors += s"Required status contexts must not include '${CDStatus.StatusContext}' (the CD plugin's own status)."
+    }
+
+    if (errors.nonEmpty) {
+      Left(errors.toSeq)
+    } else {
+      Right(ValidatedConfig(executorType, executorValue, contexts.mkString(","), contexts))
     }
   }
 }

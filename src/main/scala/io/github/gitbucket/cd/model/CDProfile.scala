@@ -7,6 +7,8 @@ object Profile extends CoreProfile
   with CDArtifactComponent
   with CDVerificationComponent
   with CDEnvironmentStateComponent
+  with CDConfigComponent
+  with CDRunComponent
   with CDOperationComponent
   with CDServiceTokenComponent
   with CDEnvironmentLockComponent

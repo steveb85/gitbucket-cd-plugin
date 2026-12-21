@@ -7,11 +7,11 @@ import gitbucket.core.controller.ControllerBase
 import gitbucket.core.model.Account
 import gitbucket.core.model.Profile.profile.blockingApi._
 import gitbucket.core.service.RepositoryService.RepositoryInfo
-import gitbucket.core.service.{AccountService, RepositoryService}
+import gitbucket.core.service.{AccountService, CommitStatusService, RepositoryService, SystemSettingsService}
 import gitbucket.core.util.Implicits._
 import io.github.gitbucket.cd.api.CDApi
 import io.github.gitbucket.cd.model._
-import io.github.gitbucket.cd.service.{CDActionService, CDService}
+import io.github.gitbucket.cd.service.{CDActionService, CDRunControl, CDRunTriggerService, CDService}
 import io.github.gitbucket.cd.util.{CDActionPolicy, CDStatus, CDTokenAuth, CDVerificationRules}
 import org.scalatra.halt
 
@@ -27,7 +27,8 @@ import org.scalatra.halt
  * Dispatch claims require a site administrator or a service token with the `dispatch` scope.
  */
 class CDApiController extends ControllerBase
-  with CDService with CDActionService with AccountService with RepositoryService {
+  with CDService with CDActionService with CDRunControl with CDRunTriggerService
+  with AccountService with RepositoryService with CommitStatusService with SystemSettingsService {
 
   private val MaxBodyBytes = 256 * 1024
   private val TerminalOperationStatuses = CDActionPolicy.TerminalOperationStatuses
@@ -324,7 +325,7 @@ class CDApiController extends ControllerBase
             if (TerminalOperationStatuses.contains(payload.status)) Some(now) else None
           ),
           updatedAt = now,
-          claimedBy = None
+          runNumber = None
         )
         if (CDActionPolicy.ActiveOperationStatuses.contains(operation.status)) {
           reserveCDEnvironmentLockForOperation(operation, now)(session) match {
@@ -344,7 +345,7 @@ class CDApiController extends ControllerBase
   post("/api/cd/v1/repos/:owner/:repository/targets/:target/environments/:environment/actions") {
     val session: Session = request2Session(request)
     val (repository, caller) = resolveApiContext(params("owner"), params("repository"), session)
-    requireActionAccess(caller)
+    requireManualAccess(repository, caller, session)
     requireJsonRequest()
     val targetKey = params("target")
     val environment = params("environment")
@@ -359,7 +360,7 @@ class CDApiController extends ControllerBase
       case Some(raw) => parseOrHalt(CDApi.validateOperationId(raw))
       case None => UUID.randomUUID().toString
     }
-    createCDAction(
+    launchCDAction(
       userName = repository.owner,
       repositoryName = repository.name,
       targetKey = targetKey,
@@ -381,38 +382,13 @@ class CDApiController extends ControllerBase
   post("/api/cd/v1/repos/:owner/:repository/targets/:target/operations/:operationId/cancel") {
     val session: Session = request2Session(request)
     val (repository, caller) = resolveApiContext(params("owner"), params("repository"), session)
-    requireActionAccess(caller)
+    requireManualAccess(repository, caller, session)
     requireJsonRequest()
     val targetKey = params("target")
     requireTarget(repository, targetKey, session)
     cancelCDOperation(repository.owner, repository.name, targetKey, params("operationId"))(session) match {
       case Left(failure) => haltJson(failure.status, failure.message)
       case Right(operation) => respond(200, CDApi.operationResponse(operation))
-    }
-  }
-
-  post("/api/cd/v1/repos/:owner/:repository/dispatch/claim") {
-    val session: Session = request2Session(request)
-    val (repository, caller) = resolveApiContext(params("owner"), params("repository"), session)
-    requireDispatchAccess(caller)
-    requireJsonRequest()
-    val rawBody = readBody()
-    val payload =
-      if (rawBody.trim.isEmpty) CDApi.DispatchClaimRequest(None, None)
-      else parseOrHalt(CDApi.parseDispatchClaimRequest(rawBody))
-    claimNextCDOperation(
-      repository.owner,
-      repository.name,
-      payload.target,
-      payload.environment,
-      caller.claimedBy,
-      new Date()
-    )(session) match {
-      case Some(claimed) => respond(200, CDApi.dispatchClaimResponse(claimed))
-      case None =>
-        response.setStatus(204)
-        response.setContentType("application/json; charset=utf-8")
-        ""
     }
   }
 
@@ -453,23 +429,18 @@ class CDApiController extends ControllerBase
     }
   }
 
-  private def requireActionAccess(caller: Caller): Unit = {
-    if (caller.isSiteAdmin) {
-      ()
-    } else if (caller.isAnonymous) {
-      haltJson(401, "Authentication is required to request operations.")
-    } else {
-      haltJson(403, "Deployment actions require a site administrator account.")
-    }
-  }
-
-  private def requireDispatchAccess(caller: Caller): Unit = {
-    if (caller.isSiteAdmin || caller.scopes.contains(CDStatus.ScopeDispatch)) {
-      ()
-    } else if (caller.isAnonymous) {
-      haltJson(401, "Authentication is required to claim operations.")
-    } else {
-      haltJson(403, "Dispatching requires a site administrator account or a service token with the 'dispatch' scope.")
+  private def requireManualAccess(repository: RepositoryInfo, caller: Caller, session: Session): Unit = {
+    caller match {
+      case AccountCaller(account) =>
+        val config = loadCDConfig(repository.owner, repository.name)(session)
+          .getOrElse(haltJson(400, "CD is not configured for this repository. Configure the deployment script first."))
+        if (!account.isAdmin && (config.restrictManualToAdmins || !isWritable(repository.repository, Some(account))(session))) {
+          haltJson(403, "Manual deployment actions are restricted to site administrators.")
+        }
+      case _: TokenCaller =>
+        haltJson(403, "Service tokens cannot request or cancel deployment actions.")
+      case AnonymousCaller =>
+        haltJson(401, "Authentication is required to request operations.")
     }
   }
 

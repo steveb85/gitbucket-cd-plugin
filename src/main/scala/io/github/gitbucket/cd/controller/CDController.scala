@@ -5,14 +5,15 @@ import java.util.{Date, UUID}
 import gitbucket.core.controller.ControllerBase
 import gitbucket.core.model.Profile.profile.blockingApi._
 import gitbucket.core.service.RepositoryService.RepositoryInfo
-import gitbucket.core.service.{AccountService, RepositoryService}
+import gitbucket.core.service.{AccountService, CommitStatusService, RepositoryService, SystemSettingsService}
 import gitbucket.core.util.Directory.getRepositoryDir
 import gitbucket.core.util.Implicits._
 import gitbucket.core.util._
 import io.github.gitbucket.cd.model._
-import io.github.gitbucket.cd.service.{CDActionService, CDService}
-import io.github.gitbucket.cd.util.{CDCompare, CDTokenAuth, CDValidation}
+import io.github.gitbucket.cd.service.{CDActionService, CDRunControl, CDRunManager, CDRunTriggerService, CDService}
+import io.github.gitbucket.cd.util.{CDCompare, CDStatus, CDTokenAuth, CDValidation}
 import io.github.gitbucket.cd.view.{CDViews, OverviewView, TargetDetailView}
+import org.json4s.jackson.Serialization
 import org.scalatra.forms._
 
 object CDController {
@@ -20,14 +21,14 @@ object CDController {
     targetKey: String,
     displayName: String,
     integrationRef: String,
-    adapter: Option[String],
     environments: String,
     description: Option[String]
   )
 }
 
 class CDController extends ControllerBase
-  with CDService with CDActionService with AccountService with RepositoryService
+  with CDService with CDActionService with CDRunControl with CDRunTriggerService
+  with AccountService with RepositoryService with CommitStatusService with SystemSettingsService
   with ReferrerAuthenticator with WritableUsersAuthenticator with OwnerAuthenticator with AdminAuthenticator {
   import CDController._
 
@@ -35,27 +36,33 @@ class CDController extends ControllerBase
     "targetKey" -> trim(label("Target key", text())),
     "displayName" -> trim(label("Display name", text())),
     "integrationRef" -> trim(label("Integration ref", text())),
-    "adapter" -> trim(label("Adapter", optional(text()))),
     "environments" -> trim(label("Environments", text())),
     "description" -> trim(label("Description", optional(text())))
   )(TargetForm.apply)
+
+  // -------------------------------------------------------------------------------------------
+  // Deployment status and runs
+  // -------------------------------------------------------------------------------------------
 
   get("/:owner/:repository/deployments")(referrersOnly { repository =>
     gitbucket.cd.html.deployments(
       repository,
       buildOverview(repository),
-      hasOwnerRole(repository.owner, repository.name, context.loginAccount)
+      hasOwnerRole(repository.owner, repository.name, context.loginAccount),
+      canManualAction(repository)
     )
   })
 
   get("/:owner/:repository/deployments/:target")(referrersOnly { repository =>
+    val session: Session = request2Session(request)
     loadCDTarget(repository.owner, repository.name, params("target")) match {
       case Some(target) =>
         gitbucket.cd.html.target(
           repository,
           buildDetail(repository, target),
           hasOwnerRole(repository.owner, repository.name, context.loginAccount),
-          context.loginAccount.exists(_.isAdmin),
+          canManualAction(repository),
+          loadCDConfig(repository.owner, repository.name)(session).isDefined,
           flash.get("info"),
           flash.get("error")
         )
@@ -63,93 +70,74 @@ class CDController extends ControllerBase
     }
   })
 
-  get("/:owner/:repository/settings/deployments")(ownerOnly { repository =>
-    val targets = loadCDTargets(repository.owner, repository.name)
-    val environmentsByTarget = targets.map { target =>
-      target.targetKey -> loadCDEnvironmentKeys(repository.owner, repository.name, target.targetKey)
-    }.toMap
-    val editing = params.get("edit").filter(_.nonEmpty).flatMap(key => targets.find(_.targetKey == key))
-    val editingEnvironments = editing.map(t => environmentsByTarget.getOrElse(t.targetKey, Nil)).getOrElse(Nil)
-    gitbucket.cd.html.config(
+
+  get("/:owner/:repository/deployments/runs")(referrersOnly { repository =>
+    val session: Session = request2Session(request)
+    gitbucket.cd.html.runs(
       repository,
-      targets,
-      environmentsByTarget,
-      editing,
-      editingEnvironments,
+      loadCDRuns(repository.owner, repository.name)(session),
+      canManualAction(repository),
       flash.get("info"),
       flash.get("error")
     )
   })
 
-  post("/:owner/:repository/settings/deployments", targetForm)(ownerOnlyWithForm { (form, repository) =>
-    val input = CDValidation.TargetInput(
-      targetKey = form.targetKey,
-      displayName = form.displayName,
-      integrationRef = form.integrationRef,
-      adapter = form.adapter.getOrElse(""),
-      environments = form.environments,
-      description = form.description
-    )
-    CDValidation.validate(input) match {
-      case Left(errors) =>
-        flash.update("error", errors.mkString(" "))
-        val key = form.targetKey.trim
-        val suffix =
-          if (loadCDTarget(repository.owner, repository.name, key).isDefined) s"?edit=$key" else ""
-        redirect(s"${context.path}/${repository.owner}/${repository.name}/settings/deployments$suffix")
-      case Right(valid) =>
-        val now = new Date()
-        val target = loadCDTarget(repository.owner, repository.name, valid.targetKey) match {
-          case Some(current) =>
-            current.copy(
-              displayName = valid.displayName,
-              integrationRef = valid.integrationRef,
-              adapter = valid.adapter,
-              description = valid.description,
-              updatedAt = now
-            )
-          case None =>
-            val nextPosition = loadCDTargets(repository.owner, repository.name).map(_.position).maxOption.getOrElse(-1) + 1
-            CDTarget(
-              userName = repository.owner,
-              repositoryName = repository.name,
-              targetKey = valid.targetKey,
-              displayName = valid.displayName,
-              integrationRef = valid.integrationRef,
-              adapter = valid.adapter,
-              description = valid.description,
-              position = nextPosition,
-              createdAt = now,
-              updatedAt = now
-            )
-        }
-        saveCDTarget(target, valid.environments)
-        flash.update("info", s"Target ${valid.targetKey} has been saved.")
-        redirect(s"${context.path}/${repository.owner}/${repository.name}/settings/deployments")
+  get("/:owner/:repository/deployments/runs/:runNumber")(referrersOnly { repository =>
+    val session: Session = request2Session(request)
+    params("runNumber").toIntOption.flatMap(n => loadCDRun(repository.owner, repository.name, n)(session)) match {
+      case Some(run) =>
+        gitbucket.cd.html.output(repository, run, currentOutput(run), canManualAction(repository))
+      case None => NotFound()
     }
   })
 
-  post("/:owner/:repository/settings/deployments/:targetKey/delete")(ownerOnly { repository =>
-    val targetKey = params("targetKey")
-    deleteCDTarget(repository.owner, repository.name, targetKey)
-    flash.update("info", s"Target $targetKey has been deleted.")
-    redirect(s"${context.path}/${repository.owner}/${repository.name}/settings/deployments")
+  ajaxGet("/:owner/:repository/deployments/runs/:runNumber/output")(referrersOnly { repository =>
+    val session: Session = request2Session(request)
+    contentType = formats("json")
+    params("runNumber").toIntOption.flatMap(n => loadCDRun(repository.owner, repository.name, n)(session)) match {
+      case Some(run) =>
+        Serialization.write(Map(
+          "runNumber" -> run.runNumber,
+          "status" -> run.status,
+          "statusLabel" -> CDViews.runStatusLabel(run.status),
+          "statusClass" -> CDViews.runStatusClass(run.status),
+          "output" -> currentOutput(run),
+          "finished" -> isTerminalRun(run.status)
+        ))
+      case None => NotFound()
+    }
   })
 
-  // -------------------------------------------------------------------------------------------
-  // Site-administrator deployment actions (web forms)
-  // -------------------------------------------------------------------------------------------
+  post("/:owner/:repository/deployments/runs/:runNumber/cancel")(referrersOnly { repository =>
+    val session: Session = request2Session(request)
+    val redirectUrl = params("runNumber").toIntOption
+      .map(n => s"${context.path}/${repository.owner}/${repository.name}/deployments/runs/$n")
+      .getOrElse(runsUrl(repository))
+    if (!canManualAction(repository)) {
+      flash.update("error", "You do not have permission to cancel deployment runs.")
+    } else {
+      params("runNumber").toIntOption match {
+        case Some(runNumber) =>
+          cancelCDRun(repository.owner, repository.name, runNumber)(session) match {
+            case Left(message) => flash.update("error", message)
+            case Right(_) => flash.update("info", s"Run #$runNumber canceled.")
+          }
+        case None => flash.update("error", "Invalid run number.")
+      }
+    }
+    redirect(redirectUrl)
+  })
 
   post("/:owner/:repository/deployments/:target/actions")(referrersOnly { repository =>
     val session: Session = request2Session(request)
     val targetKey = params("target")
     val targetExists = loadCDTarget(repository.owner, repository.name, targetKey)(session).isDefined
     val redirectUrl =
-      if (targetExists) s"${context.path}/${repository.owner}/${repository.name}/deployments/$targetKey"
+      if (targetExists) targetUrl(repository, targetKey)
       else s"${context.path}/${repository.owner}/${repository.name}/deployments"
 
     context.loginAccount match {
-      case Some(account) if account.isAdmin =>
+      case Some(account) if canManualAction(repository) =>
         val environment = params.getOrElse("environment", "").trim
         val kind = params.getOrElse("kind", "").trim.toLowerCase
         val artifactId = params.getOrElse("artifact", "").trim
@@ -161,7 +149,7 @@ class CDController extends ControllerBase
         }
         val reason = params.get("reason").map(_.trim).filter(_.nonEmpty)
         val confirmed = params.get("confirmed").contains("true")
-        createCDAction(
+        launchCDAction(
           userName = repository.owner,
           repositoryName = repository.name,
           targetKey = targetKey,
@@ -177,14 +165,15 @@ class CDController extends ControllerBase
           case Left(failure) =>
             flash.update("error", failure.message)
           case Right(result) =>
+            val runSuffix = result.run.map(run => s" (run #${run.runNumber})").getOrElse("")
             flash.update(
               "info",
               if (result.replayed) s"Operation ${result.operation.operationId} was already requested."
-              else s"Operation ${result.operation.operationId} queued for $environment."
+              else s"Operation ${result.operation.operationId} queued for $environment$runSuffix."
             )
         }
       case Some(_) =>
-        flash.update("error", "Only site administrators can request deployment actions.")
+        flash.update("error", "You do not have permission to request deployment actions.")
       case None =>
         flash.update("error", "Authentication is required to request deployment actions.")
     }
@@ -197,21 +186,131 @@ class CDController extends ControllerBase
     val operationId = params("operationId")
     val targetExists = loadCDTarget(repository.owner, repository.name, targetKey)(session).isDefined
     val redirectUrl =
-      if (targetExists) s"${context.path}/${repository.owner}/${repository.name}/deployments/$targetKey"
+      if (targetExists) targetUrl(repository, targetKey)
       else s"${context.path}/${repository.owner}/${repository.name}/deployments"
 
-    context.loginAccount match {
-      case Some(account) if account.isAdmin =>
-        cancelCDOperation(repository.owner, repository.name, targetKey, operationId)(session) match {
-          case Left(failure) => flash.update("error", failure.message)
-          case Right(_) => flash.update("info", s"Operation $operationId canceled.")
-        }
-      case Some(_) =>
-        flash.update("error", "Only site administrators can cancel operations.")
-      case None =>
-        flash.update("error", "Authentication is required to cancel operations.")
+    if (!canManualAction(repository)) {
+      flash.update("error", "You do not have permission to cancel operations.")
+    } else {
+      cancelCDOperation(repository.owner, repository.name, targetKey, operationId)(session) match {
+        case Left(failure) => flash.update("error", failure.message)
+        case Right(_) => flash.update("info", s"Operation $operationId canceled.")
+      }
     }
     redirect(redirectUrl)
+  })
+
+  // -------------------------------------------------------------------------------------------
+  // Repository settings: deployment script config, targets/environments
+  // -------------------------------------------------------------------------------------------
+
+  get("/:owner/:repository/settings/deployments")(ownerOnly { repository =>
+    val session: Session = request2Session(request)
+    val targets = loadCDTargets(repository.owner, repository.name)(session)
+    val environmentsByTarget = targets.map { target =>
+      target.targetKey -> loadCDEnvironmentKeys(repository.owner, repository.name, target.targetKey)(session)
+    }.toMap
+    val editing = params.get("edit").filter(_.nonEmpty).flatMap(key => targets.find(_.targetKey == key))
+    val editingEnvironments = editing.map(t => environmentsByTarget.getOrElse(t.targetKey, Nil)).getOrElse(Nil)
+    gitbucket.cd.html.config(
+      repository,
+      loadCDConfig(repository.owner, repository.name)(session),
+      targets,
+      environmentsByTarget,
+      editing,
+      editingEnvironments,
+      flash.get("info"),
+      flash.get("error")
+    )
+  })
+
+  post("/:owner/:repository/settings/deployments/config")(ownerOnly { repository =>
+    val session: Session = request2Session(request)
+    if (!params.get("enableCD").contains("true")) {
+      deleteCDConfig(repository.owner, repository.name)(session)
+      flash.update("info", "CD has been disabled for this repository.")
+    } else {
+      val input = CDValidation.ConfigInput(
+        executorType = params.getOrElse("executorType", ""),
+        executorValue = params.getOrElse("executorValue", ""),
+        requiredContexts = params.getOrElse("requiredContexts", "")
+      )
+      CDValidation.validateConfig(input) match {
+        case Left(errors) =>
+          flash.update("error", errors.mkString(" "))
+        case Right(valid) =>
+          val now = new Date()
+          val existing = loadCDConfig(repository.owner, repository.name)(session)
+          val config = CDConfig(
+            userName = repository.owner,
+            repositoryName = repository.name,
+            executorType = valid.executorType,
+            executorValue = valid.executorValue,
+            runForkPullRequests = params.get("runForkPullRequests").contains("true"),
+            skipBranchPushes = params.get("skipBranchPushes").contains("true"),
+            runOnReleases = params.get("runOnReleases").contains("true"),
+            restrictManualToAdmins = params.get("restrictManualToAdmins").contains("true"),
+            requiredContexts = valid.requiredContexts,
+            createdAt = existing.map(_.createdAt).getOrElse(now),
+            updatedAt = now
+          )
+          saveCDConfig(config)(session)
+          flash.update("info", "CD configuration has been updated.")
+      }
+    }
+    redirect(settingsUrl(repository))
+  })
+
+  post("/:owner/:repository/settings/deployments", targetForm)(ownerOnlyWithForm { (form, repository) =>
+    val input = CDValidation.TargetInput(
+      targetKey = form.targetKey,
+      displayName = form.displayName,
+      integrationRef = form.integrationRef,
+      description = form.description,
+      environments = form.environments
+    )
+    CDValidation.validate(input) match {
+      case Left(errors) =>
+        flash.update("error", errors.mkString(" "))
+        val key = form.targetKey.trim
+        val suffix =
+          if (loadCDTarget(repository.owner, repository.name, key).isDefined) s"?edit=$key" else ""
+        redirect(settingsUrl(repository) + suffix)
+      case Right(valid) =>
+        val now = new Date()
+        val target = loadCDTarget(repository.owner, repository.name, valid.targetKey) match {
+          case Some(current) =>
+            current.copy(
+              displayName = valid.displayName,
+              integrationRef = valid.integrationRef,
+              description = valid.description,
+              updatedAt = now
+            )
+          case None =>
+            val nextPosition = loadCDTargets(repository.owner, repository.name).map(_.position).maxOption.getOrElse(-1) + 1
+            CDTarget(
+              userName = repository.owner,
+              repositoryName = repository.name,
+              targetKey = valid.targetKey,
+              displayName = valid.displayName,
+              integrationRef = valid.integrationRef,
+              description = valid.description,
+              position = nextPosition,
+              createdAt = now,
+              updatedAt = now
+            )
+        }
+        saveCDTarget(target, valid.environments)
+        flash.update("info", s"Target ${valid.targetKey} has been saved.")
+        redirect(settingsUrl(repository))
+    }
+  })
+
+  post("/:owner/:repository/settings/deployments/:targetKey/delete")(ownerOnly { repository =>
+    val targetKey = params("targetKey")
+    deleteCDTarget(repository.owner, repository.name, targetKey)
+    flash.update("info", s"Target $targetKey has been deleted.")
+    redirect(settingsUrl(repository))
   })
 
   // -------------------------------------------------------------------------------------------
@@ -298,6 +397,41 @@ class CDController extends ControllerBase
   })
 
   // -------------------------------------------------------------------------------------------
+
+  private def settingsUrl(repository: RepositoryInfo): String =
+    s"${context.path}/${repository.owner}/${repository.name}/settings/deployments"
+
+  private def targetUrl(repository: RepositoryInfo, targetKey: String): String =
+    s"${context.path}/${repository.owner}/${repository.name}/deployments/$targetKey"
+
+  private def runsUrl(repository: RepositoryInfo): String =
+    s"${context.path}/${repository.owner}/${repository.name}/deployments/runs"
+
+  private def canManualAction(repository: RepositoryInfo): Boolean = {
+    val session: Session = request2Session(request)
+    loadCDConfig(repository.owner, repository.name)(session).exists { config =>
+      context.loginAccount.exists { account =>
+        account.isAdmin || (!config.restrictManualToAdmins && isWritable(repository.repository, Some(account))(session))
+      }
+    }
+  }
+
+  private def currentOutput(run: CDRun): String = {
+    if (run.status == CDStatus.RunRunning) {
+      CDRunManager.liveOutput(run.userName, run.repositoryName, run.runNumber)
+        .getOrElse(run.logOutput.getOrElse(""))
+    } else {
+      run.logOutput.getOrElse {
+        run.status match {
+          case CDStatus.RunWaiting =>
+            val contexts = run.requiredContexts.getOrElse("")
+            s"Waiting for required status checks: $contexts\n"
+          case CDStatus.RunQueued => "Deployment is queued.\n"
+          case _ => ""
+        }
+      }
+    }
+  }
 
   private def buildOverview(repository: RepositoryInfo): OverviewView = {
     val session: Session = request2Session(request)

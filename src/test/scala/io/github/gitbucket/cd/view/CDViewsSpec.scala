@@ -12,7 +12,7 @@ class CDViewsSpec extends AnyFunSuite {
   private val older = new Date(1699990000000L)
 
   private def target(key: String = "core-be", integrationRef: String = "staging"): CDTarget =
-    CDTarget("root", "repo", key, "Core BE", integrationRef, "core-backend", Some("desc"), 0, older, now)
+    CDTarget("root", "repo", key, "Core BE", integrationRef, Some("desc"), 0, older, now)
 
   private def artifact(
     id: String = "sha256:abc",
@@ -135,7 +135,7 @@ class CDViewsSpec extends AnyFunSuite {
 
   test("overview uses the union of environments and marks environments not configured for a target") {
     val core = target()
-    val spotify = CDTarget("root", "repo", "spotify", "Spotify", "staging", "spotify-frontend", None, 1, older, now)
+    val spotify = CDTarget("root", "repo", "spotify", "Spotify", "staging", None, 1, older, now)
     val view = CDViews.overview(
       targets = Seq(core, spotify),
       environmentsByTarget = Map("core-be" -> Seq("sandpit", "live"), "spotify" -> Seq("sandpit")),
@@ -176,12 +176,12 @@ class CDViewsSpec extends AnyFunSuite {
     assert(view.artifacts.head.eligibleForAction)
   }
 
-  test("artifacts are only eligible for action when verified and retained, and active operations expose claimedBy") {
+  test("artifacts are only eligible for action when verified and retained, and active operations expose action/build info") {
     val verified = artifact()
     val unverified = artifact(id = "sha256:pending", status = "pending")
     val unavailable = artifact(id = "sha256:gone", available = false)
-    val pendingOp = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "promote", "running", Some("sha256:abc"), None, "root", None, None, now, Some(now), None, now, Some("token:t1 (dispatcher)"))
-    val canceledOp = pendingOp.copy(operationId = "op-2", status = "canceled", claimedBy = None)
+    val pendingOp = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "promote", "running", Some("sha256:abc"), None, "root", None, None, now, Some(now), None, now, Some(42))
+    val canceledOp = pendingOp.copy(operationId = "op-2", status = "canceled", runNumber = None)
     val view = CDViews.detail(
       target = target(),
       targetEnvironments = Seq("sandpit"),
@@ -194,8 +194,22 @@ class CDViewsSpec extends AnyFunSuite {
     assert(view.artifacts.find(_.artifactId == "sha256:abc").exists(_.eligibleForAction))
     assert(!view.artifacts.find(_.artifactId == "sha256:pending").exists(_.eligibleForAction))
     assert(!view.artifacts.find(_.artifactId == "sha256:gone").exists(_.eligibleForAction))
-    assert(view.operations.find(_.id == "op-1").exists(op => op.isActive && op.claimedBy.contains("token:t1 (dispatcher)")))
-    assert(view.operations.find(_.id == "op-2").exists(op => !op.isActive && op.statusLabel == "Canceled"))
+    assert(view.operations.find(_.id == "op-1").exists(op => op.isActive && op.runNumber.contains(42)))
+    assert(view.operations.find(_.id == "op-2").exists(op => !op.isActive && op.statusLabel == "Canceled" && op.runNumber.isEmpty))
+  }
+
+  test("run status labels and classes cover waiting, active and terminal states") {
+    assert(CDViews.runStatusLabel("waiting") == "Waiting for checks")
+    assert(CDViews.runStatusLabel("queued") == "Queued")
+    assert(CDViews.runStatusLabel("running") == "Running")
+    assert(CDViews.runStatusLabel("success") == "Success")
+    assert(CDViews.runStatusLabel("failure") == "Failure")
+    assert(CDViews.runStatusLabel("canceled") == "Canceled")
+    assert(CDViews.runStatusClass("success") == CDViews.LabelSuccess)
+    assert(CDViews.runStatusClass("failure") == CDViews.LabelDanger)
+    assert(CDViews.runStatusClass("running") == CDViews.LabelWarning)
+    assert(CDViews.runStatusClass("canceled") == CDViews.LabelDefault)
+    assert(CDViews.runTriggerLabel("pull_request_merged") == "Pull Request Merged")
   }
 
   test("status labels and classes handle unknown and unexpected values conservatively") {

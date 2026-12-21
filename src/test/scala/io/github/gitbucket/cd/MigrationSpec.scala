@@ -23,6 +23,9 @@ class MigrationSpec extends AnyFunSuite {
   private val tables = Seq(
     "CD_TARGET",
     "CD_TARGET_ENVIRONMENT",
+    "CD_CONFIG",
+    "CD_RUN",
+    "CD_RUN_DETAIL",
     "CD_ARTIFACT",
     "CD_VERIFICATION",
     "CD_ENVIRONMENT_STATE",
@@ -45,9 +48,15 @@ class MigrationSpec extends AnyFunSuite {
           assert(!rs.next(), s"$table should start empty")
         }
       }
-      Using.resource(conn.createStatement().executeQuery("SELECT CLAIMED_BY FROM CD_OPERATION")) { rs =>
+      Using.resource(conn.createStatement().executeQuery("SELECT RUN_NUMBER FROM CD_OPERATION")) { rs =>
         assert(!rs.next())
       }
+      val targetColumns = Using.resource(conn.getMetaData.getColumns(null, null, "CD_TARGET", null)) { rs =>
+        val names = scala.collection.mutable.Set.empty[String]
+        while (rs.next()) names += rs.getString("COLUMN_NAME").toUpperCase
+        names.toSet
+      }
+      assert(!targetColumns.contains("ADAPTER"))
     } finally {
       conn.close()
     }

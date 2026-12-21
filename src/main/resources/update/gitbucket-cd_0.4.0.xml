@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<changeSet>
+  <!--================================================================================================-->
+  <!-- CD_CONFIG: per-repository deployment runner configuration (mirrors the CI plugin's config)   -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_CONFIG">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="EXECUTOR_TYPE" type="varchar(30)" nullable="false"/>
+    <column name="EXECUTOR_VALUE" type="text" nullable="false"/>
+    <column name="RUN_FORK_PULL_REQUESTS" type="boolean" nullable="false"/>
+    <column name="SKIP_BRANCH_PUSHES" type="boolean" nullable="false"/>
+    <column name="RUN_ON_RELEASES" type="boolean" nullable="false"/>
+    <column name="RESTRICT_MANUAL_TO_ADMINS" type="boolean" nullable="false"/>
+    <column name="REQUIRED_CONTEXTS" type="varchar(500)" nullable="false"/>
+    <column name="CREATED_AT" type="datetime" nullable="false"/>
+    <column name="UPDATED_AT" type="datetime" nullable="false"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_CONFIG_PK" tableName="CD_CONFIG"
+    columnNames="USER_NAME, REPOSITORY_NAME"/>
+
+  <!--================================================================================================-->
+  <!-- CD_RUN: every hook-triggered or manual deployment run with its result and log                 -->
+  <!--================================================================================================-->
+  <createTable tableName="CD_RUN">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="RUN_NUMBER" type="int" nullable="false"/>
+    <column name="TRIGGER_TYPE" type="varchar(50)" nullable="false"/>
+    <column name="ACTION" type="varchar(30)" nullable="false"/>
+    <column name="STATUS" type="varchar(30)" nullable="false"/>
+    <column name="SOURCE_USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="SOURCE_REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="BUILD_BRANCH" type="varchar(200)" nullable="false"/>
+    <column name="SHA" type="varchar(100)" nullable="false"/>
+    <column name="COMMIT_MESSAGE" type="text" nullable="false"/>
+    <column name="COMMIT_USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="COMMIT_MAIL_ADDRESS" type="varchar(100)" nullable="false"/>
+    <column name="COMMIT_BEFORE_SHA" type="varchar(100)" nullable="true"/>
+    <column name="PULL_REQUEST_ID" type="int" nullable="true"/>
+    <column name="RELEASE_TAG" type="varchar(200)" nullable="true"/>
+    <column name="TARGET_KEY" type="varchar(100)" nullable="true"/>
+    <column name="ENVIRONMENT_KEY" type="varchar(100)" nullable="true"/>
+    <column name="ARTIFACT_ID" type="varchar(255)" nullable="true"/>
+    <column name="PRIOR_ARTIFACT_ID" type="varchar(255)" nullable="true"/>
+    <column name="OPERATION_ID" type="varchar(64)" nullable="true"/>
+    <column name="ACTOR" type="varchar(100)" nullable="false"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_RUN_PK" tableName="CD_RUN"
+    columnNames="USER_NAME, REPOSITORY_NAME, RUN_NUMBER"/>
+
+  <createTable tableName="CD_RUN_DETAIL">
+    <column name="USER_NAME" type="varchar(100)" nullable="false"/>
+    <column name="REPOSITORY_NAME" type="varchar(100)" nullable="false"/>
+    <column name="RUN_NUMBER" type="int" nullable="false"/>
+    <column name="PULL_REQUEST_TITLE" type="varchar(500)" nullable="true"/>
+    <column name="PULL_REQUEST_TARGET_BRANCH" type="varchar(200)" nullable="true"/>
+    <column name="RELEASE_NAME" type="varchar(500)" nullable="true"/>
+    <column name="REASON" type="varchar(1000)" nullable="true"/>
+    <column name="EXECUTOR_TYPE" type="varchar(30)" nullable="false"/>
+    <column name="EXECUTOR_VALUE" type="text" nullable="false"/>
+    <column name="REQUIRED_CONTEXTS" type="varchar(500)" nullable="true"/>
+    <column name="POST_STATUS" type="boolean" nullable="false"/>
+    <column name="QUEUED_TIME" type="datetime" nullable="false"/>
+    <column name="START_TIME" type="datetime" nullable="true"/>
+    <column name="END_TIME" type="datetime" nullable="true"/>
+    <column name="EXIT_CODE" type="int" nullable="true"/>
+    <column name="LOG_OUTPUT" type="text" nullable="true"/>
+  </createTable>
+  <addPrimaryKey constraintName="IDX_CD_RUN_DETAIL_PK" tableName="CD_RUN_DETAIL"
+    columnNames="USER_NAME, REPOSITORY_NAME, RUN_NUMBER"/>
+
+  <!--================================================================================================-->
+  <!-- Target configuration no longer stores a single adapter string                                 -->
+  <!--================================================================================================-->
+  <dropColumn tableName="CD_TARGET" columnName="ADAPTER"/>
+
+  <!--================================================================================================-->
+  <!-- Operation: manual action link to its CD run                                                   -->
+  <!--================================================================================================-->
+  <dropColumn tableName="CD_OPERATION" columnName="CLAIMED_BY"/>
+  <addColumn tableName="CD_OPERATION">
+    <column name="RUN_NUMBER" type="int" nullable="true"/>
+  </addColumn>
+</changeSet>

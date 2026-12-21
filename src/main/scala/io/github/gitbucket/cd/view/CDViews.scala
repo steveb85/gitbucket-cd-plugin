@@ -89,7 +89,7 @@ case class OperationView(
   actor: String,
   reason: Option[String],
   logUrl: Option[String],
-  claimedBy: Option[String],
+  runNumber: Option[Int],
   isActive: Boolean
 )
 
@@ -446,7 +446,7 @@ object CDViews {
       actor = operation.actor,
       reason = operation.reason.map(_.trim).filter(_.nonEmpty),
       logUrl = safeUrl(operation.logUrl),
-      claimedBy = operation.claimedBy.map(_.trim).filter(_.nonEmpty),
+      runNumber = operation.runNumber,
       isActive = CDActionPolicy.ActiveOperationStatuses.contains(operation.status)
     )
   }
@@ -458,4 +458,27 @@ object CDViews {
   private def safeUrl(value: Option[String]): Option[String] = {
     value.map(_.trim).filter(value => value.startsWith("http://") || value.startsWith("https://"))
   }
+
+  def runStatusLabel(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.RunWaiting => "Waiting for checks"
+    case CDStatus.RunQueued => "Queued"
+    case CDStatus.RunRunning => "Running"
+    case CDStatus.RunSuccess => "Success"
+    case CDStatus.RunFailure => "Failure"
+    case CDStatus.RunCanceled => "Canceled"
+    case other if other.isEmpty => "Unknown"
+    case other => humanize(other)
+  }
+
+  def runStatusClass(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.RunSuccess => LabelSuccess
+    case CDStatus.RunFailure => LabelDanger
+    case CDStatus.RunCanceled => LabelDefault
+    case CDStatus.RunWaiting | CDStatus.RunQueued | CDStatus.RunRunning => LabelWarning
+    case _ => LabelDefault
+  }
+
+  def runTriggerLabel(triggerType: String): String = humanize(triggerType)
+
+  def runActionLabel(action: String): String = humanize(action)
 }

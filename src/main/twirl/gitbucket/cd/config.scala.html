@@ -1,4 +1,5 @@
 @(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
+  config: Option[io.github.gitbucket.cd.model.CDConfig],
   targets: Seq[io.github.gitbucket.cd.model.CDTarget],
   environmentsByTarget: Map[String, Seq[String]],
   editing: Option[io.github.gitbucket.cd.model.CDTarget],
@@ -11,13 +12,95 @@
     @gitbucket.core.settings.html.menu("deployments", repository) {
       @gitbucket.core.helper.html.information(info)
       @gitbucket.core.helper.html.error(error)
+
+      <div class="panel panel-default">
+        <div class="panel-heading strong">CD configuration</div>
+        <div class="panel-body">
+          <p class="muted">
+            Defines the single deployment script/file for this repository, similar to the Build configuration of
+            the CI plugin. The same script handles every hook and manual action by branching on the exposed
+            <code>CD_*</code> environment variables (trigger, branch, PR, release, action, target, environment,
+            artifact, commit and so on).
+          </p>
+          <form action="@url(repository)/settings/deployments/config" method="POST" autocomplete="off">
+            <fieldset class="form-group">
+              <label class="checkbox">
+                <input type="checkbox" name="enableCD" value="true"@if(config.isDefined){ checked}/>
+                Enable CD for this repository
+              </label>
+              <div class="normal muted">
+                When enabled, the hooks below queue deployment runs and manual Promote/Rollback actions are available
+                from the Deployments tab.
+              </div>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="executorType">What it runs</label>
+              <select id="executorType" name="executorType" class="form-control">
+                <option value="file"@if(config.forall(_.executorType == "file")){ selected}>Single file in repository</option>
+                <option value="script"@if(config.exists(_.executorType == "script")){ selected}>Inline script</option>
+              </select>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="executorValue">Script or repository file path</label>
+              <textarea id="executorValue" name="executorValue" class="form-control" style="height: 160px;" placeholder="scripts/ci/deploy.sh or an inline shell script">@config.map(_.executorValue).getOrElse("")</textarea>
+              <span class="normal muted">File paths are relative to the repository and checked out from the target's integration ref (or the triggering commit).</span>
+            </fieldset>
+            <fieldset class="form-group">
+              <label for="requiredContexts">Required status checks</label>
+              <input type="text" id="requiredContexts" name="requiredContexts" class="form-control" value="@config.map(_.requiredContexts).getOrElse("gitbucket-ci")"/>
+              <span class="normal muted">
+                Comma-separated GitBucket commit status contexts. Hook-triggered runs wait until all are successful before
+                executing the script; a failed context fails the run without executing it. Leave empty to run immediately.
+                Do not include <code>gitbucket-cd</code>.
+              </span>
+            </fieldset>
+            <fieldset class="form-group">
+              <label class="checkbox">
+                <input type="checkbox" name="runOnReleases" value="true"@if(config.map(_.runOnReleases).getOrElse(true)){ checked}/>
+                Run on release creation
+              </label>
+              <div class="normal muted">Creating a release queues a deployment run for the tagged commit with <code>CD_RELEASE_TAG</code>.</div>
+            </fieldset>
+            <fieldset class="form-group">
+              <label class="checkbox">
+                <input type="checkbox" name="runForkPullRequests" value="true"@if(config.exists(_.runForkPullRequests)){ checked}/>
+                Run on pull requests from forks
+              </label>
+              <div class="normal muted">Disabled by default so untrusted fork code does not receive deployment runner credentials.</div>
+            </fieldset>
+            <fieldset class="form-group">
+              <label class="checkbox">
+                <input type="checkbox" name="skipBranchPushes" value="true"@if(config.exists(_.skipBranchPushes)){ checked}/>
+                Skip direct branch pushes
+              </label>
+              <div class="normal muted">
+                Direct pushes to unprotected branches do not queue a run (protected branches still run; pushes to an
+                open PR branch run once in PR context; merged PRs still run).
+              </div>
+            </fieldset>
+            <fieldset class="form-group">
+              <label class="checkbox">
+                <input type="checkbox" name="restrictManualToAdmins" value="true"@if(config.map(_.restrictManualToAdmins).getOrElse(true)){ checked}/>
+                Restrict manual Promote/Rollback/cancel to site administrators
+              </label>
+              <div class="normal muted">
+                When unchecked, repository writers/collaborators can also request manual deployment actions.
+              </div>
+            </fieldset>
+            <div class="align-right">
+              <input type="submit" class="btn btn-success" value="Save CD configuration"/>
+            </div>
+          </form>
+        </div>
+      </div>
+
       <div class="panel panel-default">
         <div class="panel-heading strong">Deployable targets</div>
         <div class="panel-body">
           <p class="muted">
-            This configures deployable targets and their environments for this repository. It does not grant
-            deployment permission or execute commands. Target keys and environment keys use lowercase letters,
-            digits, hyphens and underscores.
+            Targets and environments are deployment status metadata shown in the Deployments view and used as
+            options for manual Promote/Rollback. The configured CD script decides what each target/environment means.
+            Keys use lowercase letters, digits, hyphens and underscores.
           </p>
           @if(targets.isEmpty){
             <p class="muted">No targets are configured yet.</p>
@@ -27,7 +110,6 @@
                 <tr>
                   <th>Target</th>
                   <th>Integration ref</th>
-                  <th>Adapter</th>
                   <th>Environments</th>
                   <th></th>
                 </tr>
@@ -40,13 +122,6 @@
                       <div class="muted"><code>@target.targetKey</code></div>
                     </td>
                     <td><code>@target.integrationRef</code></td>
-                    <td>
-                      @if(target.adapter.nonEmpty){
-                        <code>@target.adapter</code>
-                      } else {
-                        <span class="muted">&mdash;</span>
-                      }
-                    </td>
                     <td>
                       @for(env <- environmentsByTarget.getOrElse(target.targetKey, Nil)){
                         <span class="label label-default">@env</span>
@@ -68,18 +143,14 @@
 
       <div class="panel panel-default">
         <div class="panel-heading strong">
-          @if(editing.isDefined){
-            Edit target
-          } else {
-            Add target
-          }
+          @if(editing.isDefined){ Edit target } else { Add target }
         </div>
         <div class="panel-body">
           <form action="@url(repository)/settings/deployments" method="POST" validate="true" autocomplete="off">
             <fieldset class="form-group">
               <label for="targetKey">Target key</label>
               <input type="text" id="targetKey" name="targetKey" class="form-control" value="@editing.map(_.targetKey).getOrElse("")"@if(editing.isDefined){ readonly}/>
-              <span class="normal muted">Unique per repository, e.g. <code>core-be</code> or <code>spotify</code>.</span>
+              <span class="normal muted">Unique per repository, e.g. <code>core-be</code> or <code>core-fe</code>.</span>
             </fieldset>
             <fieldset class="form-group">
               <label for="displayName">Display name</label>
@@ -88,17 +159,12 @@
             <fieldset class="form-group">
               <label for="integrationRef">Integration ref</label>
               <input type="text" id="integrationRef" name="integrationRef" class="form-control" value="@editing.map(_.integrationRef).getOrElse("")"/>
-              <span class="normal muted">Branch or ref deployed commits are compared with, e.g. <code>staging</code> or <code>sandpit</code>.</span>
-            </fieldset>
-            <fieldset class="form-group">
-              <label for="adapter">Adapter reference</label>
-              <input type="text" id="adapter" name="adapter" class="form-control" value="@editing.map(_.adapter).getOrElse("")"/>
-              <span class="normal muted">Server-side trusted adapter identifier, e.g. <code>core-backend</code>. No command is run from here.</span>
+              <span class="normal muted">Trusted branch/ref for manual actions and comparison, e.g. <code>staging</code> or <code>sandpit</code>.</span>
             </fieldset>
             <fieldset class="form-group">
               <label for="environments">Environments</label>
               <input type="text" id="environments" name="environments" class="form-control" value="@editingEnvironments.mkString(", ")"/>
-              <span class="normal muted">Comma-separated environment keys, e.g. <code>sandpit, live</code>.</span>
+              <span class="normal muted">Comma-separated environment keys, e.g. <code>sandpit, production</code>.</span>
             </fieldset>
             <fieldset class="form-group">
               <label for="description">Description</label>

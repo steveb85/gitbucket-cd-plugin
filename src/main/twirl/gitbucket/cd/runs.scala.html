@@ -1,0 +1,97 @@
+@(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
+  runs: Seq[io.github.gitbucket.cd.model.CDRun],
+  canManualActions: Boolean,
+  info: Option[Any],
+  error: Option[Any])(implicit context: gitbucket.core.controller.Context)
+@import gitbucket.core.view.helpers._
+@import io.github.gitbucket.cd.view.CDViews
+@gitbucket.core.html.main(s"Deployment runs - ${repository.owner}/${repository.name}", Some(repository)) {
+  @gitbucket.core.html.menu("deployments", repository) {
+    @gitbucket.core.helper.html.information(info)
+    @gitbucket.core.helper.html.error(error)
+    <div class="head" style="height: 24px;">
+      <div class="pull-right">
+        <a href="@url(repository)/deployments" class="btn btn-sm btn-default">Deployments</a>
+      </div>
+      <a href="@url(repository)/deployments">Deployments</a> / Runs
+    </div>
+    <p class="muted">
+      Every hook-triggered or manual deployment run, with status, context and logs. Hook runs wait for the
+      configured required status checks before executing the script.
+    </p>
+    @if(runs.isEmpty){
+      <div class="alert alert-info">
+        No deployment runs yet.
+      </div>
+    } else {
+      <table class="table table-hover">
+        <thead>
+          <tr>
+            <th>Run</th>
+            <th>Status</th>
+            <th>Trigger / Action</th>
+            <th>Context</th>
+            <th>Commit</th>
+            <th>Target / Env</th>
+            <th>Actor</th>
+            <th>Time</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for(run <- runs){
+            <tr>
+              <td><a href="@url(repository)/deployments/runs/@run.runNumber" class="strong">#@run.runNumber</a></td>
+              <td><span class="label @CDViews.runStatusClass(run.status)">@CDViews.runStatusLabel(run.status)</span></td>
+              <td>
+                @CDViews.runTriggerLabel(run.triggerType)
+                <div class="muted">@CDViews.runActionLabel(run.action)</div>
+              </td>
+              <td>
+                @if(run.pullRequestId.isDefined){
+                  <span>PR #@run.pullRequestId.get</span>
+                  <div class="muted">@run.buildBranch</div>
+                } else if(run.releaseTag.isDefined){
+                  <span>release</span>
+                  <div class="muted"><code>@run.releaseTag.get</code></div>
+                } else {
+                  <span class="monospace">@run.buildBranch</span>
+                }
+              </td>
+              <td>
+                <a href="@url(repository)/commit/@run.sha" class="monospace">@run.sha.take(7)</a>
+              </td>
+              <td>
+                @run.targetKey match {
+                  case Some(target) => {
+                    <code>@target</code>
+                    @for(env <- run.environmentKey){ <span class="muted">/</span> <code>@env</code> }
+                  }
+                  case None => { <span class="muted">&mdash;</span> }
+                }
+              </td>
+              <td>@run.actor</td>
+              <td>
+                <span title="@datetime(run.queuedTime)">@datetimeAgo(run.queuedTime)</span>
+                @run.endTime match {
+                  case Some(end) => {
+                    <div class="muted">@run.startTime.map(start => s"${(end.getTime - start.getTime) / 1000} sec").getOrElse("")</div>
+                  }
+                  case None => {}
+                }
+              </td>
+              <td class="text-right">
+                <a href="@url(repository)/deployments/runs/@run.runNumber" class="btn btn-sm btn-default">Log</a>
+                @if(canManualActions && !CDViews.runStatusClass(run.status).equals("label-default") && (run.status == "waiting" || run.status == "queued" || run.status == "running")){
+                  <form method="post" action="@url(repository)/deployments/runs/@run.runNumber/cancel" style="display: inline;" onsubmit="return confirm('Cancel run #@run.runNumber?');">
+                    <input type="submit" class="btn btn-sm btn-danger" value="Cancel"/>
+                  </form>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
+  }
+}

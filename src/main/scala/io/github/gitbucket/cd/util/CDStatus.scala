@@ -30,8 +30,25 @@ object CDStatus {
   val Promote = "promote"
   val Rollback = "rollback"
 
+  // Run statuses
+  val RunWaiting = "waiting"
+  val RunQueued = "queued"
+  val RunRunning = "running"
+  val RunSuccess = "success"
+  val RunFailure = "failure"
+  val RunCanceled = "canceled"
+
+  // Run trigger types
+  val TriggerPush = "push"
+  val TriggerPullRequest = "pull_request"
+  val TriggerPullRequestMerged = "pull_request_merged"
+  val TriggerRelease = "release"
+  val TriggerManual = "manual"
+
+  // GitBucket commit status context used by the CD plugin
+  val StatusContext = "gitbucket-cd"
+
   // Service token scopes
   val ScopeReport = "report"
-  val ScopeDispatch = "dispatch"
-  val KnownScopes = Set(ScopeReport, ScopeDispatch)
+  val KnownScopes = Set(ScopeReport)
 }

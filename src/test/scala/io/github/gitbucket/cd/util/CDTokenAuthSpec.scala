@@ -23,17 +23,16 @@ class CDTokenAuthSpec extends AnyFunSuite {
   }
 
   test("normalizeScopes accepts known scopes and deduplicates them") {
-    assert(CDTokenAuth.normalizeScopes(Seq("REPORT", "dispatch", "report", " ")) == Right(Seq("report", "dispatch")))
-    assert(CDTokenAuth.normalizeScopes(Seq("dispatch")) == Right(Seq("dispatch")))
+    assert(CDTokenAuth.normalizeScopes(Seq("REPORT", "report", " ")) == Right(Seq("report")))
   }
 
   test("normalizeScopes rejects empty and unknown scopes") {
     assert(CDTokenAuth.normalizeScopes(Seq.empty).isLeft)
     assert(CDTokenAuth.normalizeScopes(Seq("admin")).left.exists(_.contains("Unknown scope")))
-    assert(CDTokenAuth.normalizeScopes(Seq("report", "deploy")).isLeft)
+    assert(CDTokenAuth.normalizeScopes(Seq("report", "dispatch")).isLeft)
   }
 
   test("scopeString joins normalized scopes with commas") {
-    assert(CDTokenAuth.scopeString(Seq("report", "dispatch")) == "report,dispatch")
+    assert(CDTokenAuth.scopeString(Seq("report")) == "report")
   }
 }

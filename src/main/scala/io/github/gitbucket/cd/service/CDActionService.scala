@@ -3,29 +3,112 @@ package io.github.gitbucket.cd.service
 import java.util.Date
 
 import gitbucket.core.model.Profile.profile.blockingApi._
+import gitbucket.core.util.Directory.getRepositoryDir
+import gitbucket.core.util.JGitUtil
 import io.github.gitbucket.cd.model._
 import io.github.gitbucket.cd.util.{CDActionPolicy, CDStatus}
+import org.eclipse.jgit.api.Git
+
+import scala.util.Using
+import scala.util.control.NonFatal
 
 object CDActionService {
   case class Failure(status: Int, message: String)
-  case class ActionResult(operation: CDOperation, replayed: Boolean)
-  case class ClaimedOperation(
-    operation: CDOperation,
-    target: CDTarget,
-    targetEnvironments: Seq[String],
-    requestedArtifact: Option[CDArtifact],
-    priorArtifact: Option[CDArtifact]
-  )
+  case class ActionResult(operation: CDOperation, run: Option[CDRun], replayed: Boolean)
 }
 
 /**
- * Server-side policy, queueing and locking for controlled deployment actions.
- * Actions only queue a pending operation for a trusted dispatcher to claim; this service never
- * executes a command itself.
+ * Server-side policy, queueing and locking for manual deployment actions (deploy/promote/rollback).
+ * A manual action creates an operation and queues the repository's configured CD script/file via
+ * the CD runner with target, environment and artifact context.
  */
-trait CDActionService { self: CDService =>
+trait CDActionService { self: CDService with CDRunControl with CDRunTriggerService =>
 
   import CDActionService._
+
+  def launchCDAction(
+    userName: String,
+    repositoryName: String,
+    targetKey: String,
+    environmentKey: String,
+    kind: String,
+    artifactId: String,
+    expectedCurrentArtifactId: Option[String],
+    operationId: String,
+    actor: String,
+    reason: Option[String],
+    confirmed: Boolean
+  )(implicit s: Session): Either[Failure, ActionResult] = {
+    createCDAction(
+      userName, repositoryName, targetKey, environmentKey, kind, artifactId,
+      expectedCurrentArtifactId, operationId, actor, reason, confirmed
+    ) match {
+      case Left(failure) => Left(failure)
+      case Right(result) if result.replayed => Right(result)
+      case Right(result) =>
+        val now = new Date()
+        val config = loadCDConfig(userName, repositoryName)
+        val target = loadCDTarget(userName, repositoryName, targetKey)
+        val resolved = (config, target) match {
+          case (Some(cdConfig), Some(targetInfo)) =>
+            resolveIntegrationRef(userName, repositoryName, targetInfo.integrationRef).map { ref =>
+              (cdConfig, ref)
+            }
+          case _ => Left("CD is not configured for this repository or the target no longer exists.")
+        }
+        resolved match {
+          case Left(message) =>
+            val failed = result.operation.copy(
+              status = CDStatus.OperationFailed,
+              finishedAt = Some(now),
+              updatedAt = now,
+              reason = result.operation.reason.orElse(Some(message))
+            )
+            saveCDOperation(failed)
+            releaseCDEnvironmentLock(userName, repositoryName, targetKey, environmentKey, result.operation.operationId)
+            Left(Failure(409, message))
+          case Right((cdConfig, ref)) =>
+            try {
+              val run = triggerCDRun(
+                config = cdConfig,
+                triggerType = CDStatus.TriggerManual,
+                action = result.operation.kind,
+                sourceUserName = userName,
+                sourceRepositoryName = repositoryName,
+                buildBranch = ref.branch,
+                sha = ref.sha,
+                commitMessage = ref.commitMessage,
+                commitUserName = ref.commitUserName,
+                commitMailAddress = ref.commitMailAddress,
+                commitBeforeSha = ref.commitBeforeSha,
+                actor = actor,
+                targetKey = Some(targetKey),
+                environmentKey = Some(environmentKey),
+                artifactId = Some(artifactId),
+                priorArtifactId = result.operation.priorArtifactId,
+                operationId = Some(result.operation.operationId),
+                reason = reason,
+                postStatus = false,
+                gateOnContexts = false
+              )
+              val updatedOperation = result.operation.copy(runNumber = Some(run.runNumber), updatedAt = now)
+              saveCDOperation(updatedOperation)
+              Right(ActionResult(updatedOperation, Some(run), replayed = false))
+            } catch {
+              case NonFatal(error) =>
+                val failed = result.operation.copy(
+                  status = CDStatus.OperationFailed,
+                  finishedAt = Some(new Date()),
+                  updatedAt = new Date(),
+                  reason = result.operation.reason.orElse(Some(s"Could not queue deployment run: ${error.getMessage}"))
+                )
+                saveCDOperation(failed)
+                releaseCDEnvironmentLock(userName, repositoryName, targetKey, environmentKey, result.operation.operationId)
+                Left(Failure(502, s"Could not queue the deployment run: ${Option(error.getMessage).getOrElse(error.toString)}"))
+            }
+        }
+    }
+  }
 
   def createCDAction(
     userName: String,
@@ -45,6 +128,8 @@ trait CDActionService { self: CDService =>
       Left(Failure(400, "Explicit confirmation is required to request an operation."))
     } else if (!CDActionPolicy.ActionKinds.contains(normalizedKind)) {
       Left(Failure(400, s"Unsupported action kind '$kind'."))
+    } else if (loadCDConfig(userName, repositoryName).isEmpty) {
+      Left(Failure(400, "CD is not configured for this repository. Configure the deployment script first."))
     } else {
       // Serialize action creation for a target by locking its row inside the request transaction.
       loadCDTargetForUpdate(userName, repositoryName, targetKey) match {
@@ -63,7 +148,7 @@ trait CDActionService { self: CDService =>
                     existing.kind == normalizedKind &&
                     existing.requestedArtifactId.contains(artifactId)
                 if (sameIdentity) {
-                  Right(ActionResult(existing, replayed = true))
+                  Right(ActionResult(existing, existing.runNumber.flatMap(loadCDRun(userName, repositoryName, _)), replayed = true))
                 } else {
                   Left(Failure(409, s"Operation ID '$operationId' is already used for a different operation."))
                 }
@@ -130,14 +215,24 @@ trait CDActionService { self: CDService =>
       case Some(operation) if CDActionPolicy.TerminalOperationStatuses.contains(operation.status) =>
         Left(Failure(409, s"Operation '${operation.operationId}' has already finished (${operation.status})."))
       case Some(operation) =>
-        val canceled = operation.copy(
-          status = CDStatus.OperationCanceled,
-          finishedAt = Some(now),
-          updatedAt = now
-        )
-        saveCDOperation(canceled)
-        releaseCDOperationLock(canceled)
-        Right(canceled)
+        operation.runNumber match {
+          case Some(runNumber) =>
+            cancelCDRun(userName, repositoryName, runNumber, now) match {
+              case Right(_) =>
+                loadCDOperation(userName, repositoryName, operationId).toRight(Failure(404, s"Operation '$operationId' was not found."))
+              case Left(message) =>
+                Left(Failure(409, message))
+            }
+          case None =>
+            val canceled = operation.copy(
+              status = CDStatus.OperationCanceled,
+              finishedAt = Some(now),
+              updatedAt = now
+            )
+            saveCDOperation(canceled)
+            releaseCDEnvironmentLock(userName, repositoryName, targetKey, operation.environmentKey, operation.operationId)
+            Right(canceled)
+        }
     }
   }
 
@@ -191,60 +286,38 @@ trait CDActionService { self: CDService =>
     )
   }
 
-  def claimNextCDOperation(
-    userName: String,
-    repositoryName: String,
-    targetFilter: Option[String],
-    environmentFilter: Option[String],
-    claimedBy: String,
-    now: Date
-  )(implicit s: Session): Option[ClaimedOperation] = {
-    def loop(remaining: List[CDOperation]): Option[ClaimedOperation] = {
-      remaining match {
-        case Nil => None
-        case candidate :: tail =>
-          if (targetFilter.exists(_ != candidate.targetKey) ||
-              environmentFilter.exists(_ != candidate.environmentKey)) {
-            loop(tail)
-          } else {
-            loadCDTarget(userName, repositoryName, candidate.targetKey) match {
-              case None => loop(tail)
-              case Some(target) =>
-                val environments = loadCDEnvironmentKeys(userName, repositoryName, candidate.targetKey)
-                if (!environments.contains(candidate.environmentKey)) {
-                  loop(tail)
-                } else {
-                  reserveCDEnvironmentLockForOperation(candidate, now) match {
-                    case Left(_) => loop(tail)
-                    case Right(_) =>
-                      loadCDPendingOperationForUpdate(userName, repositoryName, candidate.operationId) match {
-                        case Some(current) =>
-                          val claimed = current.copy(
-                            status = CDStatus.OperationRunning,
-                            startedAt = Some(now),
-                            claimedBy = Some(claimedBy),
-                            updatedAt = now
-                          )
-                          saveCDOperation(claimed)
-                          val artifacts = loadCDArtifacts(userName, repositoryName, candidate.targetKey)
-                          Some(ClaimedOperation(
-                            operation = claimed,
-                            target = target,
-                            targetEnvironments = environments,
-                            requestedArtifact = claimed.requestedArtifactId.flatMap(id => artifacts.find(_.artifactId == id)),
-                            priorArtifact = claimed.priorArtifactId.flatMap(id => artifacts.find(_.artifactId == id))
-                          ))
-                        case None =>
-                          loop(tail)
-                      }
-                  }
-                }
-            }
-          }
-      }
-    }
+  private case class ResolvedRef(
+    branch: String,
+    sha: String,
+    commitMessage: String,
+    commitUserName: String,
+    commitMailAddress: String,
+    commitBeforeSha: Option[String]
+  )
 
-    loop(loadCDPendingOperations(userName, repositoryName).toList)
+  private def resolveIntegrationRef(userName: String, repositoryName: String, integrationRef: String): Either[String, ResolvedRef] = {
+    try {
+      Using.resource(Git.open(getRepositoryDir(userName, repositoryName))) { git =>
+        val repository = git.getRepository
+        val resolved = Seq(integrationRef, s"refs/heads/$integrationRef", s"refs/tags/$integrationRef").iterator
+          .map(candidate => Option(repository.resolve(s"$candidate^{commit}")))
+          .collectFirst { case Some(id) => id }
+        resolved.map { objectId =>
+          val revCommit = JGitUtil.getRevCommitFromId(git, objectId)
+          val beforeSha = if (revCommit.getParentCount > 0) Some(revCommit.getParent(0).getName) else None
+          ResolvedRef(
+            branch = integrationRef,
+            sha = objectId.name,
+            commitMessage = revCommit.getShortMessage,
+            commitUserName = revCommit.getCommitterIdent.getName,
+            commitMailAddress = revCommit.getCommitterIdent.getEmailAddress(),
+            commitBeforeSha = beforeSha
+          )
+        }.toRight(s"Integration ref '$integrationRef' was not found in $userName/$repositoryName.")
+      }
+    } catch {
+      case NonFatal(error) => Left(s"Could not resolve integration ref '$integrationRef': ${Option(error.getMessage).getOrElse(error.toString)}")
+    }
   }
 
   private def queueAction(
@@ -277,7 +350,7 @@ trait CDActionService { self: CDService =>
       startedAt = None,
       finishedAt = None,
       updatedAt = now,
-      claimedBy = None
+      runNumber = None
     )
     saveCDOperation(operation)
     saveCDEnvironmentLock(CDEnvironmentLock(
@@ -289,6 +362,6 @@ trait CDActionService { self: CDService =>
       now,
       now
     ))
-    ActionResult(operation, replayed = false)
+    ActionResult(operation, None, replayed = false)
   }
 }

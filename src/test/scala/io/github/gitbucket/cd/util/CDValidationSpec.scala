@@ -10,15 +10,14 @@ class CDValidationSpec extends AnyFunSuite {
     targetKey: String = "core-be",
     displayName: String = "Core BE",
     integrationRef: String = "staging",
-    adapter: String = "core-backend",
-    environments: String = "sandpit, live",
+    environments: String = "sandpit, production",
     description: Option[String] = Some("Core backend")
   ): TargetInput =
-    TargetInput(targetKey, displayName, integrationRef, adapter, environments, description)
+    TargetInput(targetKey, displayName, integrationRef, description, environments)
 
   test("accepts a valid target and trims/deduplicates environments") {
-    val result = validate(validInput(environments = " sandpit, live ,, sandpit "))
-    assert(result == Right(ValidatedTarget("core-be", "Core BE", "staging", "core-backend", Seq("sandpit", "live"), Some("Core backend"))))
+    val result = validate(validInput(environments = " sandpit, production ,, sandpit "))
+    assert(result == Right(ValidatedTarget("core-be", "Core BE", "staging", Some("Core backend"), Seq("sandpit", "production"))))
   }
 
   test("rejects an invalid target key") {
@@ -48,5 +47,24 @@ class CDValidationSpec extends AnyFunSuite {
 
   test("parseEnvironments trims, drops blanks and preserves first-seen order") {
     assert(parseEnvironments(" live, sandpit , live, ") == Seq("live", "sandpit"))
+  }
+
+  test("config validation accepts script and file executors with required contexts") {
+    assert(validateConfig(ConfigInput("file", " scripts/ci/deploy.sh ", "gitbucket-ci")) ==
+      Right(ValidatedConfig("file", "scripts/ci/deploy.sh", "gitbucket-ci", Seq("gitbucket-ci"))))
+    val script = validateConfig(ConfigInput("script", "  echo deploy  ", " gitbucket-ci, ci/other , gitbucket-ci"))
+    assert(script == Right(ValidatedConfig("script", "echo deploy", "gitbucket-ci,ci/other", Seq("gitbucket-ci", "ci/other"))))
+    assert(validateConfig(ConfigInput("script", "echo ok", "")) == Right(ValidatedConfig("script", "echo ok", "", Nil)))
+  }
+
+  test("config validation rejects invalid executors, paths and contexts") {
+    assert(validateConfig(ConfigInput("ci", "echo", "")).left.exists(_.exists(_.contains("Executor type"))))
+    assert(validateConfig(ConfigInput("script", " ", "")).left.exists(_.exists(_.contains("required"))))
+    assert(validateConfig(ConfigInput("file", "/etc/passwd", "")).isLeft)
+    assert(validateConfig(ConfigInput("file", "../deploy.sh", "")).isLeft)
+    assert(validateConfig(ConfigInput("file", "scripts/../deploy.sh", "")).isLeft)
+    assert(validateConfig(ConfigInput("file", "scripts/my deploy.sh", "")).isLeft)
+    assert(validateConfig(ConfigInput("script", "echo ok", "gitbucket-cd")).left.exists(_.exists(_.contains("own status"))))
+    assert(validateConfig(ConfigInput("script", "echo ok", "bad context")).isLeft)
   }
 }

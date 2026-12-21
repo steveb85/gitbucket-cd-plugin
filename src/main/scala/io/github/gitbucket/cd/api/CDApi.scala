@@ -76,28 +76,17 @@ object CDApi {
     reason: Option[String]
   )
 
-  case class DispatchClaimRequest(
-    target: Option[String],
-    environment: Option[String]
-  )
-
-  case class DispatchClaimResponse(
-    operation: OperationResponse,
-    target: TargetResponse,
-    requestedArtifact: Option[ArtifactResponse],
-    priorArtifact: Option[ArtifactResponse]
-  )
-
   case class TargetResponse(
     targetKey: String,
     displayName: String,
     integrationRef: String,
-    adapter: String,
     description: Option[String],
     environments: Seq[String],
     createdAt: String,
     updatedAt: String
   )
+
+
 
   case class ArtifactResponse(
     artifactId: String,
@@ -162,7 +151,7 @@ object CDApi {
     startedAt: Option[String],
     finishedAt: Option[String],
     updatedAt: String,
-    claimedBy: Option[String]
+    runNumber: Option[Int]
   )
 
   case class TargetDetailResponse(
@@ -321,14 +310,6 @@ object CDApi {
     } yield ActionRequest(kind, artifactId, expectedCurrentArtifactId, confirmed, operationId, reason)
   }
 
-  def parseDispatchClaimRequest(body: String): Either[String, DispatchClaimRequest] = {
-    for {
-      obj <- parseJsonObject(body)
-      target <- optionalKey(obj, "target")
-      environment <- optionalKey(obj, "environment")
-    } yield DispatchClaimRequest(target, environment)
-  }
-
   def validateOperationId(raw: String): Either[String, String] = {
     requireNoWhitespace(raw, "operationId", 64)
   }
@@ -342,7 +323,6 @@ object CDApi {
       targetKey = target.targetKey,
       displayName = target.displayName,
       integrationRef = target.integrationRef,
-      adapter = target.adapter,
       description = target.description,
       environments = environments,
       createdAt = iso(target.createdAt),
@@ -421,18 +401,7 @@ object CDApi {
       startedAt = operation.startedAt.map(iso),
       finishedAt = operation.finishedAt.map(iso),
       updatedAt = iso(operation.updatedAt),
-      claimedBy = operation.claimedBy
-    )
-  }
-
-  def dispatchClaimResponse(
-    claimed: io.github.gitbucket.cd.service.CDActionService.ClaimedOperation
-  ): DispatchClaimResponse = {
-    DispatchClaimResponse(
-      operation = operationResponse(claimed.operation),
-      target = targetResponse(claimed.target, claimed.targetEnvironments),
-      requestedArtifact = claimed.requestedArtifact.map(artifactResponse),
-      priorArtifact = claimed.priorArtifact.map(artifactResponse)
+      runNumber = operation.runNumber
     )
   }
 

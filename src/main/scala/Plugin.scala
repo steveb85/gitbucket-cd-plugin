@@ -1,7 +1,15 @@
+import javax.servlet.ServletContext
+
 import gitbucket.core.controller.Context
+import gitbucket.core.model.Profile.profile.blockingApi._
 import gitbucket.core.plugin._
 import gitbucket.core.service.RepositoryService.RepositoryInfo
-import io.github.gitbucket.cd.controller.{CDApiController, CDController}
+import gitbucket.core.service.SystemSettingsService
+import gitbucket.core.service.SystemSettingsService.SystemSettings
+import gitbucket.core.servlet.Database
+import io.github.gitbucket.cd.controller.{CDApiController, CDController, CDReleaseController}
+import io.github.gitbucket.cd.hook.{CDCommitHook, CDPullRequestHook, CDRepositoryHook}
+import io.github.gitbucket.cd.service._
 import io.github.gitbucket.solidbase.migration.LiquibaseMigration
 import io.github.gitbucket.solidbase.model.Version
 
@@ -12,18 +20,21 @@ class Plugin extends gitbucket.core.plugin.Plugin {
   override val pluginName: String = "CD Plugin"
 
   override val description: String =
-    "Adds a read-only deployment overview (targets, environments, artifacts and versions) to GitBucket."
+    "Adds deployment runs, logs, deployment status and manual promote/rollback actions to GitBucket."
 
   override val versions: List[Version] = List(
     new Version("0.1.0",
       new LiquibaseMigration("update/gitbucket-cd_0.1.0.xml")),
     new Version("0.2.0"),
     new Version("0.3.0",
-      new LiquibaseMigration("update/gitbucket-cd_0.3.0.xml"))
+      new LiquibaseMigration("update/gitbucket-cd_0.3.0.xml")),
+    new Version("0.4.0",
+      new LiquibaseMigration("update/gitbucket-cd_0.4.0.xml"))
   )
 
   override val controllers = Seq(
     "/*" -> new CDController(),
+    "/*" -> new CDReleaseController(),
     "/api/cd/v1/*" -> new CDApiController()
   )
 
@@ -40,4 +51,30 @@ class Plugin extends gitbucket.core.plugin.Plugin {
   override val systemSettingMenus: Seq[(Context) => Option[Link]] = Seq(
     (ctx: Context) => Some(Link("cd", "CD Tokens", "admin/cd", Some("key")))
   )
+
+  override val receiveHooks: Seq[ReceiveHook] = Seq(new CDCommitHook())
+  override val repositoryHooks: Seq[RepositoryHook] = Seq(new CDRepositoryHook())
+  override val pullRequestHooks: Seq[PullRequestHook] = Seq(new CDPullRequestHook())
+
+  override def initialize(registry: PluginRegistry, context: ServletContext, settings: SystemSettings): Unit = {
+    super.initialize(registry, context, settings)
+    CDRuntime.servletContext = context
+    context.setAttribute(CDReleaseTrigger.AttributeName, new CDReleaseListener())
+    Database() withTransaction { implicit session =>
+      CDRunMaintenance.recoverInterruptedCDRuns()
+    }
+    CDRunManager.start()
+    CDRunGate.start()
+  }
+
+  override def shutdown(registry: PluginRegistry, context: ServletContext,
+                        settings: SystemSettingsService.SystemSettings): Unit = {
+    CDRunGate.stop()
+    CDRunManager.shutdown()
+    context.removeAttribute(CDReleaseTrigger.AttributeName)
+    if (CDRuntime.servletContext == context) {
+      CDRuntime.servletContext = null
+    }
+    super.shutdown(registry, context, settings)
+  }
 }

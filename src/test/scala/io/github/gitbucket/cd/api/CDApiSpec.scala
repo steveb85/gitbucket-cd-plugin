@@ -208,16 +208,8 @@ class CDApiSpec extends AnyFunSuite {
     assert(CDApi.parseActionRequest(base.replace(",\"confirmed\":true", "")).left.exists(_.contains("confirmed")))
     assert(CDApi.parseActionRequest(base.replace("\"confirmed\":true", "\"confirmed\":false")).left.exists(_.contains("confirmed")))
     assert(CDApi.parseActionRequest(base.replace(",\"expectedCurrentArtifactId\":\"sha256:old\"", "")).left.exists(_.contains("expectedCurrentArtifactId")))
-    assert(CDApi.parseActionRequest(base.replace("promote", "redeploy")).left.exists(_.contains("kind")))
+    assert(CDApi.parseActionRequest(base.replace("\"kind\":\"promote\"", "\"kind\":\"redeploy\"")).left.exists(_.contains("kind")))
     assert(CDApi.parseActionRequest(base.replace("\"op-1\"", "\"has space\"")).left.exists(_.contains("operationId")))
-  }
-
-  test("dispatch claim request filters are optional and validated") {
-    assert(CDApi.parseDispatchClaimRequest("{}") == Right(CDApi.DispatchClaimRequest(None, None)))
-    assert(CDApi.parseDispatchClaimRequest("""{"target":"core-be","environment":"sandpit"}""") ==
-      Right(CDApi.DispatchClaimRequest(Some("core-be"), Some("sandpit"))))
-    assert(CDApi.parseDispatchClaimRequest("""{"environment":"Sandpit"}""").left.exists(_.contains("environment")))
-    assert(CDApi.parseDispatchClaimRequest("""{"target":"has space"}""").isLeft)
   }
 
   test("validateOperationId enforces non-empty whitespace-free values up to 64 characters") {
@@ -233,7 +225,7 @@ class CDApiSpec extends AnyFunSuite {
 
   test("response builders format timestamps as ISO instants and keep optional fields") {
     val date = Date.from(Instant.parse("2026-12-21T17:00:00Z"))
-    val target = CDTarget("root", "repo", "core-be", "Core BE", "staging", "core-backend", Some("desc"), 0, date, date)
+    val target = CDTarget("root", "repo", "core-be", "Core BE", "staging", Some("desc"), 0, date, date)
     val targetJson = CDApi.targetResponse(target, Seq("sandpit", "live"))
     assert(targetJson.createdAt == "2026-12-21T17:00:00Z")
     assert(targetJson.environments == Seq("sandpit", "live"))
@@ -252,10 +244,10 @@ class CDApiSpec extends AnyFunSuite {
     val state = CDEnvironmentState("root", "repo", "core-be", "sandpit", Some("sha256:abc"), Some("abcdef1"), "current", Some("healthy"), None, None, Some(date), date, None)
     assert(CDApi.stateResponse(state).observedAt.contains("2026-12-21T17:00:00Z"))
 
-    val op = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "deploy", "succeeded", Some("sha256:abc"), None, "root", Some("initial"), Some("https://example.com/log"), date, Some(date), Some(date), date, Some("token:t1 (dispatcher)"))
+    val op = CDOperation("root", "repo", "op-1", "core-be", "sandpit", "deploy", "succeeded", Some("sha256:abc"), None, "root", Some("initial"), Some("https://example.com/log"), date, Some(date), Some(date), date, Some(12))
     val opJson = CDApi.operationResponse(op)
     assert(opJson.finishedAt.contains("2026-12-21T17:00:00Z"))
-    assert(opJson.claimedBy.contains("token:t1 (dispatcher)"))
+    assert(opJson.runNumber.contains(12))
     assert(CDApi.toJson(Seq(targetJson)).startsWith("["))
     assert(CDApi.errorJson("bad").contains("bad"))
   }

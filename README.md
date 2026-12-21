@@ -1,393 +1,356 @@
 gitbucket-cd-plugin
 ===================
 
-A separate GitBucket plugin that adds a **Deployments** view to repositories: configured deployable
-targets and environments, the artifacts/versions that exist for each target, the reported state of each
-environment, and deployment history.
+A separate GitBucket plugin that adds deployment runs, logs, deployment status and manual
+**Promote / Rollback** actions to repositories. It is deliberately shaped like a sibling of
+[gitbucket-ci-plugin](https://github.com/takezoe/gitbucket-ci-plugin): one configured script/file,
+the same GitBucket hooks and commit-status integration, plus a deployment view and manual actions.
 
-It is designed as a companion to [gitbucket-ci-plugin](https://github.com/takezoe/gitbucket-ci-plugin),
-not a replacement for it or a second CI engine. GitBucket remains source control; the CI plugin keeps
-building and running checks; trusted deployment tooling performs rollouts. This plugin is where the
-deployment picture is made visible and where promotion/rollback can be authorized and queued.
+The plugin is generic: it knows nothing about Kubernetes, ACR, Azure Blob or any specific project.
+The configured script/file does all deployment lifting. Studio Assistant uses it for Kubernetes
+backend rollouts from ACR images and versioned frontend bundle deployment to Azure Blob, but any
+GitBucket user can configure their own deployment script.
 
-> **Status:** Phase 0 + read-only MVP + reporting contract + Phase 3 plugin-side controls (`0.3.0`).
-> Implemented: Deployments UI, target configuration, authenticated reporting API, scoped repository
-> service tokens, site-admin-controlled promote/rollback actions (confirmed and locked), cancellation,
-> and a pull-based trusted dispatch claim API. Not implemented yet: real deployment adapters/dispatchers
-> (Kubernetes/Azure/FE), frontend immutable-bundle adapters, global dashboard/retention phase.
+> **Status:** `0.4.0` — CI-plugin-shaped deployment runner with hooks, commit-status gating, run
+> logs/status, target/environment deployment view and manual promote/rollback. Verified with
+> GitBucket 4.48.0 alongside CI plugin `1.13.5`.
 
-## What is implemented (0.3.0)
+## How it works
 
-- **Repository → Deployments** tab (`/:owner/:repository/deployments`):
-  - one row per configured target and one column per environment across targets;
-  - each environment cell shows only reported state, with an explicit **Unknown** badge and
-    "no state reported" when nothing has been reported;
-  - the latest artifact is shown with its verification result, never treated as deployed by itself;
-  - relationship to the integration branch from the Git commit graph (`N ahead`, `N behind`,
-    `Current with <ref>`, or `Unknown`);
-  - a conservative target status ("Verified candidate available", "Current", "Deployed to ...",
-    "Latest artifact failed verification", "Deployment failed", "Unknown", ...).
-- **Target detail** (`/:owner/:repository/deployments/:target`):
-  - target metadata (key, integration ref, adapter reference, description, environments);
-  - per-environment observed state: status, deployed artifact, observed SHA, observation time, health,
-    previous artifact, checked SHA, commit-graph comparison with the integration ref;
-  - artifacts/versions with source commit link, release label, verification status and summary,
-    build reference/link, retained/available flag, and individual verification evidence records;
-  - deployment operation history (deploy/promote/rollback) with actor, dispatcher claim identity,
-    reason and log link;
-  - site-admin action panels per environment for **Promote** / **Rollback** and **Cancel** on active
-    operations.
-- **Repository settings → Deployments** (`/:owner/:repository/settings/deployments`, owners only):
-  - add, edit and delete targets;
-  - each target declares an immutable key, display name, integration ref, trusted adapter reference,
-    a list of environment keys, and an optional description.
-- **Admin → CD Tokens** (`/admin/cd`, site administrators only):
-  - create repository-scoped machine tokens with `report` and/or `dispatch` scopes;
-  - raw token shown once, only SHA-256 hash stored, revocable, last-used timestamp tracked.
-- **Authenticated API** (`/api/cd/v1/*`):
-  - register immutable artifact identities;
-  - record verification evidence bound to artifact ID + source SHA with conservative suite aggregation;
-  - report observed environment state;
-  - record operation history;
-  - queue controlled actions, cancel operations, claim pending operations for trusted dispatchers;
-  - read targets and target detail as JSON.
-- **Helper script:** `scripts/cd-report.sh` for artifact/verification/state/operation reporting.
-- **No command execution:** the plugin never runs deployment commands. Actions queue a pending
-  operation; a trusted external dispatcher claims it, performs the rollout, and reports results/state.
+- **One configuration per repository** (Settings → Deployments):
+  - **Enable CD** — while disabled there are no CD hooks or manual actions.
+  - **What it runs** — one chooser: `Single file in repository` or `Inline script` (same idea as the
+    CI plugin's Build file / Build script).
+  - **Required status checks** — comma-separated GitBucket commit status contexts (default
+    `gitbucket-ci`). Hook-triggered runs wait until every required context is `success` on the
+    commit before executing the script; a failed required context fails the run without executing it.
+    Leave empty to run immediately.
+  - **Run on release creation** (default on), **Run on pull requests from forks** (default off),
+    **Skip direct branch pushes**, **Restrict manual Promote/Rollback/cancel to site administrators**
+    (default on; when unchecked repository writers/collaborators can also use manual actions).
+- **Hooks (same events as the CI plugin):**
+  - push to a branch (skipped for unprotected branches when "Skip direct branch pushes" is enabled;
+    protected branches still run; push to an open PR branch runs once in PR context)
+  - pull request opened / reopened / updated (pushed commits)
+  - pull request merged (one run on the target branch)
+  - release created (when enabled)
+- **Commit status integration (`gitbucket-cd`):**
+  - every hook-triggered run posts a `gitbucket-cd` commit status (`pending` while waiting for
+    required checks or queued/running, then `success`/`failure`), so GitBucket's PR checks UI shows
+    it naturally next to `gitbucket-ci`;
+  - required status contexts can be configured per repository; there is no compile-time dependency
+    on the CI plugin — any tool posting GitBucket commit statuses can gate CD;
+  - manual actions do not post commit statuses.
+- **Runner:** clones the source repository at the exact commit, checks out the commit, prepares the
+  inline script (as `cd-run.sh`) or executes the repository file (`./<path>`), captures output and
+  exit code, enforces a 60 minute timeout and supports cancellation. Runs are stored with status
+  (`waiting`, `queued`, `running`, `success`, `failure`, `canceled`) and logs.
+- **Manual actions:** on a target detail page (Deployments → target), an authorized user can select
+  a verified, retained artifact and click **Promote** or **Rollback**. The plugin validates policy,
+  locks the target+environment, creates a `pending` operation, queues a manual CD run of the same
+  configured script, and updates the operation when the run finishes. A second operation is
+  rejected while one is active. Active runs/operations can be canceled.
+- **Deployment view:** target/environment matrix with reported versions/status, ahead/behind
+  against the integration ref, artifact/verification history, per-environment actions, operation
+  history and links to deployment run logs.
+- **Reporting API + service tokens:** scripts can report artifacts, verification evidence, observed
+  environment state and operations through `/api/cd/v1` using a repository-scoped `report` token
+  (or a site administrator). A temporary report token is injected into every CD run as
+  `CD_REPORT_TOKEN` and revoked when the run finishes.
+- **Release listener compatibility (order-independent):** GitBucket 4.48 has no release hook, so CI
+  and CD each override GitBucket's release routes as a fallback. Whichever controller is registered
+  first handles the release event and notifies the other plugin through an optional ServletContext
+  listener (`gitbucket-cd-release-listener` / `gitbucket-ci-release-listener`). CI plugin `1.13.5`
+  registers `CIReleaseListener` (`CIReleaseTrigger`) and notifies CD's listener; CD's fallback
+  controller also notifies CI's listener if CD happens to load first. Failures are logged and never
+  break release creation. Smoke-tested with both load orders (CI 1.13.5 + CD 0.4.0, and a higher
+  version CD test JAR loaded before CI): both CI's release build and CD's release run triggered each
+  time. Standalone installs of either plugin work through their own release controller.
 
-## Repository configuration
+## Settings → Deployments
 
-Targets are declared per repository through **Settings → Deployments** (stored in `CD_TARGET` and
-`CD_TARGET_ENVIRONMENT`). Target keys and environment keys must start with a lowercase letter or digit
-and contain only lowercase letters, digits, hyphens and underscores (max 64 characters).
+Per repository owners configure:
 
-Target configuration only declares *what exists*. It never grants permissions and never contains
-commands that the plugin executes. The `adapter` field is a server-side trusted adapter identifier;
-dispatchers read it from claimed operations and resolve execution outside the plugin.
+1. **CD configuration** — enable, script/file chooser, required status contexts and the switches
+   above.
+2. **Targets** — lightweight deployment status metadata and options for manual actions:
 
-Example target set for a monorepo with several independently deployable applications:
+| Target | Integration ref | Environments |
+|--------|-----------------|--------------|
+| `core-be` | `staging` | `sandpit`, `production` |
+| `core-fe` | `staging` | `sandpit`, `production` |
+| `spotify` | `staging` | `sandpit`, `production` |
+| `belmont` | `staging` | `sandpit`, `production` |
 
-| Target | Integration ref | Environments | Adapter |
-|--------|-----------------|--------------|---------|
-| `core-be` | `staging` | `sandpit`, `live` | `core-backend` |
-| `spotify` | `staging` | `sandpit`, `live` | `spotify-frontend` |
-| `belmont` | `staging` | `sandpit`, `live` | `belmont-frontend` |
+Target keys and environment keys use lowercase letters, digits, hyphens and underscores. The
+single configured CD script decides what each target/environment means and reports the observed
+state back through the reporting API.
+
+## Environment variables exposed to the CD script
+
+**Run / context**
+
+- `CD=true`
+- `HOME`, `CD_BUILD_DIR` (run directory), `CD_WORKSPACE` (checked-out workspace)
+- `CD_RUN_NUMBER`
+- `CD_TRIGGER` — `push`, `pull_request`, `pull_request_merged`, `release`, `manual`
+- `CD_ACTION` — `deploy` (hook-triggered) or `promote` / `rollback` / `deploy` (manual)
+- `CD_REPO_SLUG` — `owner/repository`
+- `CD_SERVER_URL`, `CD_API_URL` — GitBucket base URL
+- `CD_REPORT_TOKEN` — temporary `report`-scope token for the reporting API, revoked at run end
+- `CD_ACTOR` — user who triggered the run (pusher, PR opener/merger, releaser or manual actor)
+
+**Commit / branch**
+
+- `CD_BRANCH` — branch name, PR branch, or release tag
+- `CD_COMMIT_ID`, `CD_COMMIT_SHORT_SHA`, `CD_COMMIT_BEFORE_SHA`
+- `CD_COMMIT_MESSAGE`, `CD_COMMIT_AUTHOR`, `CD_COMMIT_AUTHOR_EMAIL`
+
+**Pull request**
+
+- `CD_PULL_REQUEST` — pull request id or `false`
+- `CD_PULL_REQUEST_SLUG` — source `owner/repository` (fork aware)
+- `CD_PULL_REQUEST_TITLE`
+- `CD_PULL_REQUEST_TARGET_BRANCH`
+
+**Release**
+
+- `CD_RELEASE_TAG`, `CD_RELEASE_NAME`
+
+**Manual actions**
+
+- `CD_TARGET`, `CD_ENVIRONMENT`
+- `CD_ARTIFACT_ID`, `CD_PRIOR_ARTIFACT_ID`
+- `CD_SOURCE_SHA`, `CD_ARTIFACT_SHA` (artifact source commit when known)
+- `CD_OPERATION_ID`, `CD_REASON`
+
+Example script:
+
+```bash
+#!/bin/sh
+set -eu
+echo "trigger=$CD_TRIGGER action=$CD_ACTION branch=$CD_BRANCH target=$CD_TARGET env=$CD_ENVIRONMENT"
+
+if [ -n "${CD_TARGET:-}" ] && [ -n "${CD_ENVIRONMENT:-}" ] && [ -n "${CD_ARTIFACT_ID:-}" ]; then
+  # Example: report observed state after a successful manual action
+  curl -fsS -X PUT -H "X-CD-Token: $CD_REPORT_TOKEN" -H "Content-Type: application/json" \
+    -d "{\"status\":\"current\",\"artifactId\":\"$CD_ARTIFACT_ID\"}" \
+    "$CD_API_URL/api/cd/v1/repos/$CD_REPO_SLUG/targets/$CD_TARGET/environments/$CD_ENVIRONMENT/state"
+elif [ -n "${CD_RELEASE_TAG:-}" ]; then
+  deploy_production "$CD_RELEASE_TAG"
+elif [ "$CD_BRANCH" = "staging" ]; then
+  deploy_sandpit
+fi
+```
+
+## Deployment runs UI
+
+- `/:owner/:repository/deployments/runs` — all runs (hook and manual) with status, trigger/action,
+  branch/PR/release, commit, target/environment, actor, timing and links to logs/cancel.
+- `/:owner/:repository/deployments/runs/:runNumber` — run detail and log view with live polling while
+  waiting/queued/running and cancel for authorized users.
+- Target detail links operations to their deployment run and allows Promote/Rollback using verified,
+  retained artifacts with explicit confirmation bound to the currently observed artifact.
 
 ## Data model
 
-The plugin owns its own tables and migrations (`update/gitbucket-cd_0.1.0.xml`,
-`update/gitbucket-cd_0.3.0.xml`); names are prefixed `CD_` so they coexist with CI's `CI_*` tables.
+Migrations: `update/gitbucket-cd_0.1.0.xml` (targets/artifacts/etc.), `0.3.0.xml` (service tokens +
+environment locks), `0.4.0.xml` (CD config, runs, operation run link; drops old adapter/claim columns).
 
 | Table | Meaning |
 |-------|---------|
-| `CD_TARGET` | Deployable target per repository: key, display name, integration ref, adapter reference, position, description, timestamps |
-| `CD_TARGET_ENVIRONMENT` | Ordered environment keys configured for a target |
-| `CD_ARTIFACT` | Immutable artifact identity per target + source SHA, release label, build link, aggregate verification result, retention/availability, timestamps |
-| `CD_VERIFICATION` | Individual verification evidence records for an artifact (suite, status, summary, build link, timestamps) |
+| `CD_CONFIG` | Per-repository CD settings: executor type/value, fork PRs, skip branch pushes, run on releases, manual admin restriction, required status contexts |
+| `CD_RUN` | Core run record: run number, trigger, action, status, source repo, branch, SHA/commit metadata, PR/release refs, target/env/artifact refs, actor |
+| `CD_RUN_DETAIL` | Run details: PR title/target branch, release name, reason, executor snapshot, required contexts, post-status flag, timestamps, exit code, log output |
+| `CD_TARGET` | Deployable target metadata: key, display name, integration ref, description, position, timestamps |
+| `CD_TARGET_ENVIRONMENT` | Ordered environment keys for a target |
+| `CD_ARTIFACT` | Immutable artifact identity per target + source SHA, release label, build link, aggregate verification, availability |
+| `CD_VERIFICATION` | Individual verification evidence records (suite, status, summary, build link, timestamps) |
 | `CD_ENVIRONMENT_STATE` | Observed state per target/environment: artifact, observed SHA, status, health, previous artifact, checked SHA, observation time, note |
-| `CD_OPERATION` | Deployment operations history: kind, status, requested/prior artifact, actor, claim identity (`CLAIMED_BY`), reason, log link, timestamps |
-| `CD_ENVIRONMENT_LOCK` | One active operation lock per target + environment; serializes action/reporting operations |
-| `CD_SERVICE_TOKEN` | Repository-scoped machine token metadata: token ID, label, SHA-256 hash, scopes, creator, timestamps, revocation |
-
-### Reported value conventions
-
-Adapters should report these values. Anything else is rejected by the API or shown conservatively
-(usually as a default/unknown badge) rather than inferred as success.
-
-- **Artifact verification status:** `verified`, `failed`, `pending`, `unknown` (API accepts the first three;
-  new artifacts start as `unknown` until evidence is recorded).
-- **Environment state status:** `current`, `deployed`, `pending`, `failed`, `rolled_back`, `unknown`.
-- **Operation kind:** `deploy`, `promote`, `rollback`.
-- **Operation status:** `pending`, `running`, `succeeded`, `failed`; `canceled` is set only by the cancel route.
-- **Service token scopes:** `report`, `dispatch`.
-
-An artifact's `VERIFICATION_STATUS` is its verification result; deployment is a separate fact recorded in
-`CD_ENVIRONMENT_STATE`. `OBSERVED_SHA` is the commit actually deployed in that environment, while
-`CHECKED_SHA` is kept separate (e.g. the last commit the reporting tool inspected) so it can never be
-mistaken for what is running.
-
-The overview's ahead/behind is a repo-wide commit-graph comparison
-(`git rev-list --left-right --count DEPLOYED_SHA...INTEGRATION_HEAD` equivalent via JGit), not a count
-of relevant/affected applications. A monorepo target can be behind the integration branch with no
-affected changes, or current while another target in the same repository lags behind.
-
-## Authentication and service tokens
-
-- **GitBucket accounts:** normal session, personal access token or basic auth for `/api/*`. Site
-  administrators can perform every operation; non-admin users follow normal repository read visibility
-  for read endpoints and are rejected from reporting/actions.
-- **Repository-scoped service tokens:** send `X-CD-Token: cdp_...`. Tokens are created and revoked by a
-  site administrator in **Admin → CD Tokens** (`/admin/cd`). They are bound to one repository and grant
-  only their scopes:
-  - `report`: artifact registration, verification evidence, environment state and operation reporting;
-  - `dispatch`: claiming pending operations via the dispatch claim endpoint.
-  Service tokens cannot request/cancel controlled actions or manage tokens. Only a SHA-256 hash is
-  stored; the raw token is displayed once at creation. Revoking a token makes it return `401`.
-- **Read endpoints** work with a GitBucket reader/session/token (for private repositories) or a service
-  token bound to the repository.
-- Write requests must send `Content-Type: application/json`; wrong/missing content type returns `415`,
-  bodies are limited to 256 KiB (`413`).
+| `CD_OPERATION` | Manual action audit: kind, status, requested/prior artifact, actor, reason, timestamps, linked run number |
+| `CD_SERVICE_TOKEN` | Repository-scoped reporting token metadata (SHA-256 hash, scopes, creator, timestamps, revocation) |
+| `CD_ENVIRONMENT_LOCK` | One active manual operation lock per target + environment |
 
 ## Reporting API (`/api/cd/v1`)
 
-All API paths are under `/api/cd/v1/repos/:owner/:repository`.
+All paths are under `/api/cd/v1/repos/:owner/:repository`.
 
-### Register an artifact
+### Authentication
+
+- **Site administrator** (session, GitBucket PAT/basic) can use all endpoints and manual actions.
+- **Service tokens** (`X-CD-Token: cdp_...`) are created/revoked in **Admin → CD Tokens**
+  (`/admin/cd`), are bound to one repository, and currently grant the `report` scope:
+  - register/update artifacts, record verification evidence, report environment state and operation
+    records;
+  - service tokens cannot request/cancel manual actions or manage tokens.
+- Temporary run tokens are created per run with the same `report` scope and label
+  `run:owner/repo#runNumber`, injected as `CD_REPORT_TOKEN`, and revoked on run completion/cancel.
+- Read endpoints follow GitBucket repository visibility (or a scoped service token for its repo).
+- Write endpoints require `Content-Type: application/json`; bodies limited to 256 KiB.
+
+### Register artifact
 
 `POST .../targets/:target/artifacts`
 
-```bash
-curl -H "X-CD-Token: $CD_SERVICE_TOKEN" -H 'Content-Type: application/json' \
-  -d '{
-    "artifactId": "sha256:4f2c...",
-    "sourceSha": "4dcec2dd23d9ed49b8e58697fb6329a3d807df24",
-    "releaseLabel": "v2.0.4",
-    "buildId": "build-7",
-    "buildUrl": "https://ci.example.com/builds/7",
-    "available": true
-  }' \
-  http://localhost:8080/api/cd/v1/repos/root/smoke/targets/core-be/artifacts
+```json
+{
+  "artifactId": "sha256:...",
+  "sourceSha": "4dcec2dd23d9ed49b8e58697fb6329a3d807df24",
+  "releaseLabel": "v2.0.4",
+  "buildId": "build-7",
+  "buildUrl": "https://ci.example.com/builds/7",
+  "available": true
+}
 ```
 
-- `artifactId` and `sourceSha` are required; `sourceSha` must be a 7–64 character hexadecimal commit SHA.
-- New artifacts are created with `verificationStatus: "unknown"` (never verified implicitly) and return `201`.
-- Re-registering the same `artifactId` with the same `sourceSha` merges supplied optional fields and returns
-  `200`. A different `sourceSha` for the same `artifactId` returns `409` (artifact identity is immutable).
+- New artifacts start as `unknown`; same `artifactId` + `sourceSha` merges optional fields (`200`);
+  different source SHA is `409`. Immutable identity.
 
 ### Record verification evidence
 
 `POST .../targets/:target/verifications`
 
-```bash
-curl -H "X-CD-Token: $CD_SERVICE_TOKEN" -H 'Content-Type: application/json' \
-  -d '{
-    "artifactId": "sha256:4f2c...",
-    "verificationId": "unit-2026-12-21",
-    "status": "verified",
-    "sourceSha": "4dcec2dd23d9ed49b8e58697fb6329a3d807df24",
-    "suite": "unit",
-    "summary": "42 passed",
-    "buildId": "job-42",
-    "completedAt": "2026-12-21T17:30:00Z"
-  }' \
-  http://localhost:8080/api/cd/v1/repos/root/smoke/targets/core-be/verifications
+```json
+{
+  "artifactId": "sha256:...",
+  "verificationId": "unit-2026-12-21",
+  "status": "verified",
+  "sourceSha": "4dcec2dd23d9ed49b8e58697fb6329a3d807df24",
+  "suite": "unit",
+  "summary": "42 passed",
+  "buildId": "job-42",
+  "completedAt": "2026-12-21T17:30:00Z"
+}
 ```
 
-- Required: `artifactId`, `verificationId`, `status` (`verified` | `failed` | `pending`), `sourceSha`.
-  `sourceSha` must match the registered artifact's source SHA or the request returns `409`.
-- Optional: `suite` (max 200), `summary` (max 1000), `buildId` (max 200), `buildUrl` (http/https),
-  `completedAt` (ISO-8601 with offset/Z; not allowed for `pending`; defaults to now for terminal statuses).
-- Idempotency is scoped to artifact + `verificationId`: replaying identical evidence returns `200` without
-  adding a row; the same ID on that artifact with different evidence returns `409`.
-- Aggregate verification status is recomputed conservatively per artifact: evidence is grouped by `suite`
-  (or `verificationId` when no suite is given), the latest record in each group wins (by completion time,
-  falling back to receipt time), then failure dominates, pending comes next, and the artifact is
-  `verified` only when every latest suite result is verified. Summary and `verifiedAt` come from evidence
-  matching the aggregate result.
+- `status`: `verified` | `failed` | `pending`; `completedAt` is not allowed for `pending`.
+- Idempotent per artifact + verification ID (same evidence `200`, different evidence `409`).
+- Aggregate is conservative: latest per suite wins, failure dominates, then pending; `verified` only
+  when every latest suite result is verified.
 
 ### Report observed environment state
 
 `PUT .../targets/:target/environments/:environment/state`
 
-```bash
-curl -X PUT -H "X-CD-Token: $CD_SERVICE_TOKEN" -H 'Content-Type: application/json' \
-  -d '{
-    "status": "current",
-    "artifactId": "sha256:4f2c...",
-    "observedSha": "4dcec2dd23d9ed49b8e58697fb6329a3d807df24",
-    "healthStatus": "healthy",
-    "previousArtifactId": "sha256:old...",
-    "checkedSha": "4c23b546251ccd69cf9aaf1975ced0c8910bcee1",
-    "observedAt": "2026-12-21T17:40:00Z",
-    "note": "rollout verified"
-  }' \
-  http://localhost:8080/api/cd/v1/repos/root/smoke/targets/core-be/environments/sandpit/state
+```json
+{
+  "status": "current",
+  "artifactId": "sha256:...",
+  "observedSha": "4dcec2dd23d9ed49b8e58697fb6329a3d807df24",
+  "healthStatus": "healthy",
+  "previousArtifactId": "sha256:old...",
+  "checkedSha": "4c23b546251ccd69cf9aaf1975ced0c8910bcee1",
+  "observedAt": "2026-12-21T17:40:00Z",
+  "note": "rollout verified"
+}
 ```
 
-- `status` is required: `current`, `deployed`, `pending`, `failed`, `rolled_back`, or `unknown`.
-  `current`/`deployed` require `artifactId` or `observedSha`.
-- `environment` must be configured for the target (`400` otherwise); `artifactId` must be registered for
-  the target (`404` otherwise). If `artifactId` is supplied, `observedSha` defaults to its `sourceSha`;
-  a conflicting explicit `observedSha` returns `409`.
-- Omitting `previousArtifactId` preserves the prior artifact automatically when a different artifact is
-  reported; `checkedSha` is stored separately from the observed deployed SHA.
-- Reporting state is an upsert per target + environment (`200`). It does not change artifact verification.
+- `status`: `current` | `deployed` | `pending` | `failed` | `rolled_back` | `unknown`.
+- Environment/artifact must belong to the target; observed SHA must match the artifact when supplied;
+  previous artifact is tracked automatically on change.
 
-### Record an operation
+### Record operation history
 
-`POST .../targets/:target/operations`
+`POST .../targets/:target/operations` records/updates operation rows (`operationId`, `environment`,
+`kind`, `status`, `requestedArtifactId`, `priorArtifactId`, `reason`, `logUrl`, timestamps). Manual
+actions create and complete these automatically via the runner.
 
-```bash
-curl -H "X-CD-Token: $CD_SERVICE_TOKEN" -H 'Content-Type: application/json' \
-  -d '{
-    "operationId": "op-2026-12-21-01",
-    "environment": "sandpit",
-    "kind": "deploy",
-    "status": "succeeded",
-    "requestedArtifactId": "sha256:4f2c...",
-    "reason": "deploy verified candidate",
-    "logUrl": "https://ci.example.com/logs/op-01",
-    "requestedAt": "2026-12-21T17:41:00Z",
-    "startedAt": "2026-12-21T17:41:05Z",
-    "finishedAt": "2026-12-21T17:42:00Z"
-  }' \
-  http://localhost:8080/api/cd/v1/repos/root/smoke/targets/core-be/operations
+### Manual action API
+
+`POST .../targets/:target/environments/:environment/actions`
+
+```json
+{
+  "kind": "promote",
+  "artifactId": "sha256:...",
+  "expectedCurrentArtifactId": "sha256:old...",
+  "confirmed": true,
+  "reason": "promote verified candidate"
+}
 ```
 
-- Required: `operationId` (max 64, no whitespace), `environment`, `kind` (`deploy` | `promote` | `rollback`),
-  `status` (`pending` | `running` | `succeeded` | `failed`).
-- Optional: `requestedArtifactId`, `priorArtifactId` (must be registered for the target if supplied; `404`
-  otherwise), `reason`, `logUrl` (http/https), `requestedAt`, `startedAt`, `finishedAt`.
-- `actor` is set by the server to the authenticated caller (account username or service token identity).
-- Idempotency/lifecycle: `operationId` identifies one operation. Repeating it with the same target,
-  environment, kind, and artifacts updates its status/timing fields and returns `200`. Reusing it for a
-  different operation returns `409`. Once terminal (`succeeded`/`failed`/`canceled`), a different status
-  returns `409`. `pending`/`running` operations hold the environment lock; terminal updates release it.
+- Requires a site administrator, or a repo writer when **Restrict manual actions to site
+  administrators** is unchecked. Service tokens cannot request actions.
+- `kind`: `promote` | `rollback` | `deploy`.
+- Artifact must be registered for the target, available and `verified`; `expectedCurrentArtifactId`
+  must match the observed environment artifact (`null`/empty when unknown) or `409` stale;
+  `confirmed` must be `true`.
+- `operationId` body field or `Idempotency-Key` header is used for idempotency; replaying the same
+  operation returns `200`; reusing for another operation returns `409`.
+- Creates a pending operation + environment lock, queues a manual CD run of the configured script
+  with target/environment/artifact context, and returns `201` operation JSON including `runNumber`.
 
-### Controlled actions (site administrators only)
-
-**UI:** on a target detail page, site administrators see one action panel per environment. Select a
-verified, retained artifact and click **Promote** or **Rollback**; confirmation is bound to the currently
-observed artifact shown on the page. Active operations show a **Cancel** button.
-
-**API:** `POST .../targets/:target/environments/:environment/actions`
-
-```bash
-curl -u root:root -H 'Content-Type: application/json' -H 'Idempotency-Key: op-promote-01' \
-  -d '{
-    "kind": "promote",
-    "artifactId": "sha256:4f2c...",
-    "expectedCurrentArtifactId": "sha256:old...",
-    "confirmed": true,
-    "reason": "promote verified candidate"
-  }' \
-  http://localhost:8080/api/cd/v1/repos/root/smoke/targets/core-be/environments/sandpit/actions
-```
-
-- Requires a **site administrator account** (service tokens are rejected `403`).
-- `kind`: `deploy` | `promote` | `rollback`. `artifactId` must be registered for the target (`404`),
-  `available = true`, and `verificationStatus = verified` (`409` otherwise).
-- `expectedCurrentArtifactId` is required (use `null` or `""` when the environment has no reported
-  artifact). It must match the environment's observed artifact or the request returns `409` (stale
-  confirmation; reload and confirm again). `confirmed` must be `true` (`400` otherwise).
-- Idempotency: `operationId` in the body or the `Idempotency-Key` header (they must match if both are
-  supplied); if neither is given one is generated. Replaying the same action/operation ID with the same
-  kind/artifact/target/environment returns `200` and the existing operation; reusing the ID for a
-  different operation returns `409`.
-- Serialization: one non-terminal operation per target + environment; another action while one is
-  `pending`/`running` returns `409` naming the active operation. Actions persist a `pending` operation
-  before returning `201`; the plugin runs no command.
-- Cancel: `POST .../targets/:target/operations/:operationId/cancel` (site admin, JSON content type).
-  Marks `canceled`, sets `finishedAt`, releases the environment lock; canceling an already canceled
-  operation is idempotent (`200`), canceling a finished operation returns `409`.
-
-### Trusted dispatcher claim API
-
-`POST /api/cd/v1/repos/:owner/:repository/dispatch/claim`
-
-Requires a site administrator or a service token with the `dispatch` scope. Optional JSON filters:
-`{"target":"core-be","environment":"sandpit"}` (send `{}` or an empty body for any).
-
-```bash
-curl -H "X-CD-Token: $CD_SERVICE_TOKEN" -H 'Content-Type: application/json' -d '{}' \
-  http://localhost:8080/api/cd/v1/repos/root/smoke/dispatch/claim
-```
-
-- Claims the oldest matching `pending` operation atomically: sets it to `running`, records
-  `startedAt`, sets `claimedBy` to the token/account identity, and returns `200` with:
-  - `operation` (including `operationId`, target/environment, kind, requested/prior artifacts, actor);
-  - `target` (including `integrationRef` and `adapter` reference for trusted dispatch resolution);
-  - `requestedArtifact` and `priorArtifact` (source SHA, build/verification metadata).
-- Returns `204` when no pending operation matches.
-- The authenticated dispatcher performs the rollout with its own trusted target-specific tooling, then:
-  1. reports the result through `POST .../targets/:target/operations` with the same operation identity
-     (`operationId`, environment, kind, requestedArtifactId, priorArtifactId) and final status
-     (`succeeded`/`failed`, optional `reason`/`logUrl`) — this releases the environment lock;
-  2. reports the observed environment state through `PUT .../environments/:environment/state`, only
-     after health verification.
+`POST .../targets/:target/operations/:operationId/cancel` cancels the operation and linked run (if
+any) and releases the environment lock.
 
 ### Read endpoints
 
-- `GET .../targets` — JSON array of targets with their environments.
-- `GET .../targets/:target` — target metadata, environment states, artifacts with verification evidence,
-  and operations (newest first).
-
-### Helper script
-
-`scripts/cd-report.sh` wraps reporting/read endpoints with `curl` + `jq`. Set `CD_SERVICE_TOKEN` for
-`X-CD-Token`, or `CD_TOKEN` for a GitBucket access token, or `CD_USER`/`CD_PASS`:
-
-```bash
-export CD_URL=http://localhost:8080 CD_SERVICE_TOKEN=cdp_... CD_REPO=root/smoke CD_TARGET=core-be
-ARTIFACT_ID=sha256:abc SOURCE_SHA=$(git rev-parse HEAD) RELEASE_LABEL=v2.0.4 \
-  ./scripts/cd-report.sh artifact
-ARTIFACT_ID=sha256:abc VERIFICATION_ID=unit-1 STATUS=verified SOURCE_SHA=$(git rev-parse HEAD) \
-  SUITE=unit SUMMARY="42 passed" ./scripts/cd-report.sh verification
-ENVIRONMENT=sandpit STATUS=current ARTIFACT_ID=sha256:abc HEALTH_STATUS=healthy \
-  ./scripts/cd-report.sh state
-OPERATION_ID=op-1 ENVIRONMENT=sandpit KIND=deploy STATUS=succeeded \
-  REQUESTED_ARTIFACT_ID=sha256:abc ./scripts/cd-report.sh operation
-./scripts/cd-report.sh show
-```
-
-Run the script without arguments for commands and required/optional environment variables.
+- `GET .../targets` — targets with environments.
+- `GET .../targets/:target` — target metadata, environment states, artifacts with verification
+  evidence and operations.
 
 ## Coexistence with the CI plugin
 
-This is a separate plugin JAR with a distinct identity and routes:
-
-| | CI plugin (1.13.4) | CD plugin (0.3.0) |
+| | CI plugin (1.13.5) | CD plugin (0.4.0) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.4.jar` | `gitbucket-cd-plugin-0.3.0.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.0.jar` |
 | Tables | `CI_*` | `CD_*` |
 | Repository menu | Build (`/build`) | Deployments (`/deployments`) |
 | Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
 | Admin page | Build (`/admin/build`) | CD Tokens (`/admin/cd`) |
 | API prefix | `/api/circleci/v1.1/*`, `/api/v3/*` guards | `/api/cd/v1/*` |
+| Commit status context | `gitbucket-ci` | `gitbucket-cd` |
 
-Both can be installed side by side. The CD plugin registers no receive/repository/pull-request hooks and
-no controller paths that overlap the CI plugin's routes. Existing CI release triggers and merge guards
-are untouched; keep them operating until a future integration explicitly takes ownership of a trigger
-and the duplicate path is disabled.
+Both can be installed side by side. With both installed, CI runs first as the required status
+context; CD waits for `gitbucket-ci` success before executing its script. CI plugin `1.13.5` also
+notifies CD about created releases through an optional ServletContext listener (`releaseCreated`);
+CD has a fallback release controller when installed alone. CD uses no compile-time dependency on CI.
 
 ## Compatibility and build
 
-Targets GitBucket **4.48.x** with Scala 2.13.18, sbt 1.12.15 and Java 17 (CI also builds on Java 25),
-matching the CI fork.
+Targets GitBucket **4.48.x** with Scala 2.13.18, sbt 1.12.15 and Java 17 (CI also tests Java 25).
 
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.3.0.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.0.jar
 ```
 
-Install by copying the JAR into the GitBucket plugins directory (`GITBUCKET_HOME/plugins/`) and
-restarting GitBucket. Liquibase migrations run automatically on load. The unit/H2 suite is 52 tests. The container-backed `MigrationSpec` tests (MySQL 8.0/5.7,
-PostgreSQL 16/11) require Docker; run `sbt "testOnly * -- -l ExternalDBTest"` to skip them on machines
-without Docker. The plugin was smoke-tested against GitBucket 4.48.0 with CI 1.13.4: service-token
-creation/use/revocation, reporting, action policy/stale checks, locking, claim, success, failure,
-cancellation, web actions and both UI pages.
+For the CI fork with the release notification change:
+`gitbucket-ci-plugin` 1.13.5 (`target/scala-2.13/gitbucket-ci-plugin-1.13.5.jar`).
+
+Install by copying both JARs into `GITBUCKET_HOME/plugins/` and restarting GitBucket. Liquibase
+migrations run automatically on load. The unit/H2 suite is 57 tests (CI plugin fork: 47 tests, 1
+canceled). Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip with
+`sbt "testOnly * -- -l ExternalDBTest"`.
+
+Smoke-tested against GitBucket 4.48.0 with CI 1.13.5 + CD 0.4.0:
+- push waits for `gitbucket-ci` and posts `gitbucket-cd` pending/success; failed `gitbucket-ci`
+  marks the CD run failed with no script execution; waiting run cancel works;
+- release creation (via CI plugin release controller -> CD listener) runs the script with
+  `CD_TRIGGER=release` and release vars;
+- PR open triggers a PR-context run with PR vars and commit statuses;
+- manual Promote/Rollback creates an operation + manual run, script receives target/env/artifact vars,
+  reports state via the temporary report token, and the operation completes/releases its lock.
 
 ## Design boundaries
 
-- No arbitrary shell execution from the browser, target configuration, artifact metadata, API payloads
-  or action requests. Dispatchers resolve trusted target-specific tooling outside the plugin.
-- Controlled actions require site administrators, explicit confirmation and the observed current
-  artifact; only immutable, verified, retained artifact IDs can be requested. Rollback changes deployed
-  state, not Git history or database schemas.
-- Service tokens are repository-scoped, scope-limited, hashed at rest and revocable. Actions/token
-  management remain unavailable to service tokens.
-- No studio-assistant-specific logic: AKS, ACR, Azure Blob, Cloudflare, Prisma, etc. stay in trusted
-  target-specific dispatchers/adapters.
-- Unknown, stale and failed states are displayed explicitly; a verified artifact is never conflated with
-  a deployment, and failed operations never update observed state.
-- Still future: real adapters/dispatchers (including environment-scoped roles/leases and external health
-  verification), frontend immutable bundle retention/activation, global dashboard/retention, and layered
-  approval policy beyond site-admin confirmation.
+- Like the CI plugin, this plugin executes arbitrary configured scripts/files on the GitBucket host.
+  Do not expose it in an untrusted public environment; keep repository/settings access restricted.
+- Fork pull request runs are disabled by default; fork PRs never run the deploy script unless the
+  repository owner explicitly enables it. Hook-triggered runs are gated on required commit statuses
+  (default `gitbucket-ci`).
+- Manual actions are restricted to site administrators by default, require explicit confirmation,
+  a verified retained artifact and the currently observed environment artifact. The plugin never
+  executes deployment commands itself beyond the configured repository script/file.
+- No Kubernetes/ACR/Azure/Cloudflare/Prisma-specific logic in the plugin; that lives in the
+  configured script and external tooling.
+- Still future: environment-scoped roles/leases, global all-repository view, retention/cleanup policy,
+  richer trigger filters (branch/path), built-in artifact registry integrations.
 
 ## License and attribution
 
-Apache License 2.0 (see `LICENSE`). The project follows the plugin structure and GitBucket integration
+Apache License 2.0 (see `LICENSE`). The plugin follows the structure and GitBucket integration
 patterns of `gitbucket-ci-plugin` (Apache 2.0); see `NOTICE`.
