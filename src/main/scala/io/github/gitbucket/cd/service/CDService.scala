@@ -138,6 +138,16 @@ trait CDService { self: AccountService with RepositoryService =>
       .firstOption
   }
 
+  def loadCDOperation(userName: String, repositoryName: String, operationId: String)(implicit s: Session): Option[CDOperation] = {
+    CDOperations
+      .filter(t =>
+        t.userName === userName.bind &&
+          t.repositoryName === repositoryName.bind &&
+          t.operationId === operationId.bind
+      )
+      .firstOption
+  }
+
   def loadCDOperations(userName: String, repositoryName: String, targetKey: String)(implicit s: Session): Seq[CDOperation] = {
     CDOperations
       .filter(t =>
