@@ -29,8 +29,11 @@ class Plugin extends gitbucket.core.plugin.Plugin {
     new Version("0.3.0",
       new LiquibaseMigration("update/gitbucket-cd_0.3.0.xml")),
     new Version("0.4.0",
-      new LiquibaseMigration("update/gitbucket-cd_0.4.0.xml"))
+      new LiquibaseMigration("update/gitbucket-cd_0.4.0.xml")),
+    new Version("0.4.1")
   )
+
+  override val anonymousAccessiblePaths: Seq[String] = Seq("/api/cd/v1")
 
   override val controllers = Seq(
     "/*" -> new CDController(),

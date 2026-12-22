@@ -11,9 +11,10 @@ The configured script/file does all deployment lifting. Studio Assistant uses it
 backend rollouts from ACR images and versioned frontend bundle deployment to Azure Blob, but any
 GitBucket user can configure their own deployment script.
 
-> **Status:** `0.4.0` — CI-plugin-shaped deployment runner with hooks, commit-status gating, run
+> **Status:** `0.4.1` — CI-plugin-shaped deployment runner with hooks, commit-status gating, run
 > logs/status, target/environment deployment view and manual promote/rollback. Verified with
-> GitBucket 4.48.0 alongside CI plugin `1.13.5`.
+> GitBucket 4.48.0 alongside CI plugin `1.13.5`. `0.4.1` fixes service-token and
+> `CD_REPORT_TOKEN` access when GitBucket's `allow_anonymous_access=false`.
 
 ## How it works
 
@@ -63,7 +64,7 @@ GitBucket user can configure their own deployment script.
   listener (`gitbucket-cd-release-listener` / `gitbucket-ci-release-listener`). CI plugin `1.13.5`
   registers `CIReleaseListener` (`CIReleaseTrigger`) and notifies CD's listener; CD's fallback
   controller also notifies CI's listener if CD happens to load first. Failures are logged and never
-  break release creation. Smoke-tested with both load orders (CI 1.13.5 + CD 0.4.0, and a higher
+  break release creation. Smoke-tested with both load orders (CI 1.13.5 + CD 0.4.1, and a higher
   version CD test JAR loaded before CI): both CI's release build and CD's release run triggered each
   time. Standalone installs of either plugin work through their own release controller.
 
@@ -185,6 +186,12 @@ All paths are under `/api/cd/v1/repos/:owner/:repository`.
   - service tokens cannot request/cancel manual actions or manage tokens.
 - Temporary run tokens are created per run with the same `report` scope and label
   `run:owner/repo#runNumber`, injected as `CD_REPORT_TOKEN`, and revoked on run completion/cancel.
+- The plugin declares `/api/cd/v1` in `Plugin.anonymousAccessiblePaths` so GitBucket's global
+  `PreProcessController` lets token-bearing requests reach `CDApiController` when
+  `allow_anonymous_access=false`. The controller enforces its own authentication: invalid or
+  revoked service tokens get a JSON `401`, and anonymous requests without a token are rejected with
+  a JSON `401` while `allow_anonymous_access=false` (including reads of public repositories). With
+  `allow_anonymous_access=true`, anonymous reads of publicly readable repositories work as before.
 - Read endpoints follow GitBucket repository visibility (or a scoped service token for its repo).
 - Write endpoints require `Content-Type: application/json`; bodies limited to 256 KiB.
 
@@ -291,11 +298,11 @@ any) and releases the environment lock.
 
 ## Coexistence with the CI plugin
 
-| | CI plugin (1.13.5) | CD plugin (0.4.0) |
+| | CI plugin (1.13.5) | CD plugin (0.4.1) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.0.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.1.jar` |
 | Tables | `CI_*` | `CD_*` |
 | Repository menu | Build (`/build`) | Deployments (`/deployments`) |
 | Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
@@ -315,18 +322,23 @@ Targets GitBucket **4.48.x** with Scala 2.13.18, sbt 1.12.15 and Java 17 (CI als
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.4.0.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.1.jar
 ```
 
 For the CI fork with the release notification change:
 `gitbucket-ci-plugin` 1.13.5 (`target/scala-2.13/gitbucket-ci-plugin-1.13.5.jar`).
 
 Install by copying both JARs into `GITBUCKET_HOME/plugins/` and restarting GitBucket. Liquibase
-migrations run automatically on load. The unit/H2 suite is 57 tests (CI plugin fork: 47 tests, 1
+migrations run automatically on load. The unit/H2 suite is 60 tests (CI plugin fork: 47 tests, 1
 canceled). Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip with
 `sbt "testOnly * -- -l ExternalDBTest"`.
 
-Smoke-tested against GitBucket 4.48.0 with CI 1.13.5 + CD 0.4.0:
+Smoke-tested against GitBucket 4.48.0 with CI 1.13.5 + CD 0.4.1:
+- `allow_anonymous_access=false`: `X-CD-Token`-only requests reach the API (`200`); missing or invalid
+  tokens get JSON `401` (not GitBucket's empty `text/html` 401); Basic auth still works; a CD run's
+  temporary `CD_REPORT_TOKEN` successfully reports artifact/verification/state; service tokens still
+  get `403` on manual actions; with `allow_anonymous_access=true`, public anonymous reads still work
+  and anonymous writes are rejected with JSON `401` (21-check auth smoke script);
 - push waits for `gitbucket-ci` and posts `gitbucket-cd` pending/success; failed `gitbucket-ci`
   marks the CD run failed with no script execution; waiting run cancel works;
 - release creation (via CI plugin release controller -> CD listener) runs the script with

@@ -12,7 +12,7 @@ import gitbucket.core.util.Implicits._
 import io.github.gitbucket.cd.api.CDApi
 import io.github.gitbucket.cd.model._
 import io.github.gitbucket.cd.service.{CDActionService, CDRunControl, CDRunTriggerService, CDService}
-import io.github.gitbucket.cd.util.{CDActionPolicy, CDStatus, CDTokenAuth, CDVerificationRules}
+import io.github.gitbucket.cd.util.{CDActionPolicy, CDApiAuth, CDStatus, CDTokenAuth, CDVerificationRules}
 import org.scalatra.halt
 
 /**
@@ -397,17 +397,25 @@ class CDApiController extends ControllerBase
   // -------------------------------------------------------------------------------------------
 
   private def resolveApiContext(owner: String, repositoryName: String, session: Session): (RepositoryInfo, Caller) = {
+    val rawToken = Option(request.getHeader("X-CD-Token")).map(_.trim).filter(_.nonEmpty)
+    val account = context.loginAccount
+    if (CDApiAuth.rejectsAnonymousRequest(
+      hasServiceToken = rawToken.isDefined,
+      hasAccount = account.isDefined,
+      allowAnonymousAccess = context.settings.basicBehavior.allowAnonymousAccess
+    )) {
+      haltJson(401, "Authentication is required to use the CD API.")
+    }
     val repository = getRepository(owner, repositoryName)(session)
       .getOrElse(haltJson(404, s"Repository '$owner/$repositoryName' was not found."))
-    Option(request.getHeader("X-CD-Token")).map(_.trim).filter(_.nonEmpty) match {
-      case Some(rawToken) =>
-        val token = findCDServiceTokenByHash(CDTokenAuth.hashToken(rawToken))(session)
+    rawToken match {
+      case Some(rawValue) =>
+        val token = findCDServiceTokenByHash(CDTokenAuth.hashToken(rawValue))(session)
           .filter(t => t.userName == repository.owner && t.repositoryName == repository.name)
           .getOrElse(haltJson(401, "Invalid or revoked CD service token for this repository."))
         touchCDServiceToken(token, new Date())(session)
         (repository, TokenCaller(token))
       case None =>
-        val account = context.loginAccount
         if (!isReadable(repository.repository, account)(session)) {
           if (account.isEmpty) {
             haltJson(401, "Authentication is required to read this repository.")
