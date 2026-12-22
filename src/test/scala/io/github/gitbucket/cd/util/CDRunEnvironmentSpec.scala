@@ -20,7 +20,8 @@ class CDRunEnvironmentSpec extends AnyFunSuite {
     artifactId: Option[String] = None,
     priorArtifactId: Option[String] = None,
     operationId: Option[String] = None,
-    reason: Option[String] = None
+    reason: Option[String] = None,
+    retryOfRunNumber: Option[Int] = None
   ): CDRun = CDRun(
     userName = "root",
     repositoryName = "smoke",
@@ -56,7 +57,8 @@ class CDRunEnvironmentSpec extends AnyFunSuite {
     startTime = Some(date),
     endTime = None,
     exitCode = None,
-    logOutput = None
+    logOutput = None,
+    retryOfRunNumber = retryOfRunNumber
   )
 
   test("CD_* environment mirrors run, commit, branch and reporting context") {
@@ -156,11 +158,13 @@ class CDRunEnvironmentSpec extends AnyFunSuite {
       artifactId = Some("sha256:a"),
       priorArtifactId = Some("sha256:b"),
       operationId = Some("op-9"),
-      reason = Some("reason")
+      reason = Some("reason"),
+      retryOfRunNumber = Some(5)
     ).copy(logOutput = Some("log text"), exitCode = Some(0), endTime = Some(date), postStatus = false)
     val (core, detail) = CDRun.split(original)
     assert(core.status == original.status)
     assert(detail.executorValue == original.executorValue)
+    assert(detail.retryOfRunNumber.contains(5))
     assert(CDRun.join(core, detail) == original)
   }
 }

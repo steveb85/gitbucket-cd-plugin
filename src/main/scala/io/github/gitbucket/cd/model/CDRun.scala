@@ -75,6 +75,7 @@ trait CDRunComponent { self: gitbucket.core.model.Profile =>
     val endTime = column[java.util.Date]("END_TIME")
     val exitCode = column[Int]("EXIT_CODE")
     val logOutput = column[String]("LOG_OUTPUT")
+    val retryOfRunNumber = column[Int]("RETRY_OF_RUN_NUMBER")
     def * = (
       userName,
       repositoryName,
@@ -91,7 +92,8 @@ trait CDRunComponent { self: gitbucket.core.model.Profile =>
       startTime.?,
       endTime.?,
       exitCode.?,
-      logOutput.?
+      logOutput.?,
+      retryOfRunNumber.?
     ) <> ((CDRunDetail.apply _).tupled, CDRunDetail.unapply)
   }
 }
@@ -137,7 +139,8 @@ case class CDRunDetail(
   startTime: Option[java.util.Date],
   endTime: Option[java.util.Date],
   exitCode: Option[Int],
-  logOutput: Option[String]
+  logOutput: Option[String],
+  retryOfRunNumber: Option[Int]
 )
 
 case class CDRun(
@@ -175,7 +178,8 @@ case class CDRun(
   startTime: Option[java.util.Date],
   endTime: Option[java.util.Date],
   exitCode: Option[Int],
-  logOutput: Option[String]
+  logOutput: Option[String],
+  retryOfRunNumber: Option[Int] = None
 )
 
 object CDRun {
@@ -190,7 +194,8 @@ object CDRun {
     val detail = CDRunDetail(
       run.userName, run.repositoryName, run.runNumber, run.pullRequestTitle, run.pullRequestTargetBranch,
       run.releaseName, run.reason, run.executorType, run.executorValue, run.requiredContexts,
-      run.postStatus, run.queuedTime, run.startTime, run.endTime, run.exitCode, run.logOutput
+      run.postStatus, run.queuedTime, run.startTime, run.endTime, run.exitCode, run.logOutput,
+      run.retryOfRunNumber
     )
     (core, detail)
   }
@@ -230,6 +235,7 @@ object CDRun {
     startTime = detail.startTime,
     endTime = detail.endTime,
     exitCode = detail.exitCode,
-    logOutput = detail.logOutput
+    logOutput = detail.logOutput,
+    retryOfRunNumber = detail.retryOfRunNumber
   )
 }

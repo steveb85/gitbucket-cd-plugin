@@ -4,7 +4,7 @@ import java.io.{BufferedReader, File, InputStreamReader}
 import java.nio.charset.StandardCharsets
 import java.util.{Date, UUID}
 import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
 import gitbucket.core.model.CommitState
 import gitbucket.core.model.Profile.profile.blockingApi._
@@ -12,13 +12,11 @@ import gitbucket.core.service.{AccountService, CommitStatusService, RepositorySe
 import gitbucket.core.servlet.Database
 import gitbucket.core.util.Directory.getRepositoryDir
 import io.github.gitbucket.cd.model.{CDRun, CDServiceToken}
-import io.github.gitbucket.cd.util.{CDRunEnvironment, CDStatus, CDTokenAuth, CDUtils}
+import io.github.gitbucket.cd.util.{CDGitCheckout, CDRunEnvironment, CDStatus, CDTokenAuth, CDUtils}
 import org.apache.commons.io.FileUtils
-import org.eclipse.jgit.api.Git
 import org.slf4j.LoggerFactory
 
 import scala.jdk.CollectionConverters._
-import scala.util.Using
 import scala.util.control.NonFatal
 
 case class CDRunJob(run: CDRun, apiBaseUrl: String)
@@ -29,11 +27,20 @@ object CDRunManager {
   private val queue = new LinkedBlockingQueue[CDRunJob]()
   private val workers = new LinkedBlockingQueue[CDRunWorker]()
   private val workerCount = 2
+  private val workerCounter = new AtomicInteger(0)
+  @volatile private var stopping = false
 
   def start(): Unit = synchronized {
-    if (workers.isEmpty) {
-      (1 to workerCount).foreach { _ =>
+    stopping = false
+    ensureWorkersLocked()
+  }
+
+  private def ensureWorkersLocked(): Unit = {
+    if (!stopping) {
+      workers.asScala.filterNot(_.isAlive).foreach(workers.remove)
+      (workers.size until workerCount).foreach { _ =>
         val worker = new CDRunWorker(queue, workers)
+        worker.setName(s"gitbucket-cd-worker-${workerCounter.incrementAndGet()}")
         worker.setDaemon(true)
         workers.add(worker)
         worker.start()
@@ -41,7 +48,13 @@ object CDRunManager {
     }
   }
 
-  def shutdown(): Unit = {
+  private[service] def workerExited(worker: CDRunWorker): Unit = synchronized {
+    workers.remove(worker)
+    ensureWorkersLocked()
+  }
+
+  def shutdown(): Unit = synchronized {
+    stopping = true
     workers.asScala.foreach(_.interrupt())
   }
 
@@ -94,6 +107,8 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
     }
   }
 
+  private class CDRunCanceledException extends RuntimeException("Deployment canceled.")
+
   override def run(): Unit = {
     try {
       while (!Thread.currentThread().isInterrupted) {
@@ -108,8 +123,11 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
       }
     } catch {
       case _: InterruptedException => ()
+      case error: Throwable =>
+        try logger.error(s"CD worker ${Thread.currentThread().getName} terminated unexpectedly", error)
+        catch { case _: Throwable => () }
     } finally {
-      workers.remove(this)
+      CDRunManager.workerExited(this)
     }
   }
 
@@ -121,6 +139,9 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
     try {
       claimQueuedRun(job.run).foreach { run =>
         val startTime = new Date()
+        if (run.retryOfRunNumber.isDefined) {
+          sb.append(s"Retry of run #${run.retryOfRunNumber.get} requested by ${run.actor}\n")
+        }
         val runDir = CDUtils.getRunDir(run.userName, run.repositoryName, run.runNumber)
         val workspace = new File(runDir, "workspace")
         val tokenLabel = s"run:${run.userName}/${run.repositoryName}#${run.runNumber}"
@@ -166,9 +187,20 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
             else if (result.timedOut || result.exitCode != 0) CDStatus.RunFailure
             else CDStatus.RunSuccess
         } catch {
+          case _: CDRunCanceledException =>
+            finalStatus = CDStatus.RunCanceled
+          case error: OutOfMemoryError =>
+            sb.append(s"OutOfMemoryError: ${Option(error.getMessage).getOrElse("Java heap space")}\n")
+            try logger.error(
+              s"CD run ${run.userName}/${run.repositoryName}#${run.runNumber} ran out of memory: " +
+                Option(error.getMessage).getOrElse("Java heap space")
+            ) catch { case _: Throwable => () }
+            finalStatus = if (canceled.get()) CDStatus.RunCanceled else CDStatus.RunFailure
           case NonFatal(error) =>
-            sb.append(Option(error.getMessage).getOrElse(error.toString)).append("\n")
-            logger.warn(s"CD run ${run.userName}/${run.repositoryName}#${run.runNumber} failed", error)
+            if (!canceled.get()) {
+              sb.append(Option(error.getMessage).getOrElse(error.toString)).append("\n")
+              logger.warn(s"CD run ${run.userName}/${run.repositoryName}#${run.runNumber} failed", error)
+            }
             finalStatus = if (canceled.get()) CDStatus.RunCanceled else CDStatus.RunFailure
         } finally {
           val endTime = new Date()
@@ -233,13 +265,26 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
     }
     workspace.getParentFile.mkdirs()
     val sourceDir = getRepositoryDir(run.sourceUserName, run.sourceRepositoryName)
-    Using.resource(
-      Git.cloneRepository()
-        .setURI(sourceDir.toURI.toString)
-        .setDirectory(workspace)
-        .call()
-    ) { git =>
-      git.checkout().setName(run.sha).call()
+    val commands = Seq(
+      CDGitCheckout.cloneCommand(sourceDir, workspace),
+      CDGitCheckout.checkoutCommand(workspace, run.sha)
+    )
+    commands.foreach { command =>
+      if (canceled.get()) {
+        sb.append("Deployment canceled.\n")
+        throw new CDRunCanceledException
+      }
+      val result = executeCommand(
+        command = command,
+        directory = workspace.getParentFile,
+        extraEnv = CDGitCheckout.Environment,
+        timeoutMillis = CDGitCheckout.TimeoutMillis,
+        timeoutMessage = "DEPLOY TIMEOUT: git checkout time limit exceeded, killing the process\n",
+        appendExitCodeOnFailure = false
+      )
+      if (canceled.get()) throw new CDRunCanceledException
+      if (result.timedOut) throw new IllegalStateException("Git checkout timed out.")
+      if (result.exitCode != 0) throw new IllegalStateException(s"Git checkout failed (exit ${result.exitCode}).")
     }
   }
 
@@ -264,57 +309,78 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
 
   private case class ProcessResult(exitCode: Int, timedOut: Boolean)
 
-  private def executeProcess(command: String, workspace: File, env: Map[String, String]): ProcessResult = {
-    val timeoutMillis = 60L * 60L * 1000L
-    val builder = new ProcessBuilder(command)
-      .directory(workspace)
+  private val ScriptTimeoutMillis = 60L * 60L * 1000L
+
+  private def executeProcess(command: String, workspace: File, env: Map[String, String]): ProcessResult =
+    executeCommand(
+      command = Seq(command),
+      directory = workspace,
+      extraEnv = env,
+      timeoutMillis = ScriptTimeoutMillis,
+      timeoutMessage = "DEPLOY TIMEOUT: deployment time limit exceeded, killing the process\n",
+      appendExitCodeOnFailure = true
+    )
+
+  private def executeCommand(
+    command: Seq[String],
+    directory: File,
+    extraEnv: Map[String, String],
+    timeoutMillis: Long,
+    timeoutMessage: String,
+    appendExitCodeOnFailure: Boolean
+  ): ProcessResult = {
+    val builder = new ProcessBuilder(command.asJava)
+      .directory(directory)
       .redirectErrorStream(true)
-    builder.environment().putAll(env.asJava)
+    builder.environment().putAll(extraEnv.asJava)
     val process = builder.start()
     processRef.set(Some(process))
-
-    val reader = new Thread(new Runnable {
-      override def run(): Unit = {
-        val input = new BufferedReader(new InputStreamReader(process.getInputStream))
-        try {
-          var line = input.readLine()
-          while (line != null) {
-            sb.append(line).append("\n")
-            line = input.readLine()
+    try {
+      val reader = new Thread(new Runnable {
+        override def run(): Unit = {
+          val input = new BufferedReader(new InputStreamReader(process.getInputStream))
+          try {
+            var line = input.readLine()
+            while (line != null) {
+              sb.append(line).append("\n")
+              line = input.readLine()
+            }
+          } finally {
+            input.close()
           }
-        } finally {
-          input.close()
+        }
+      }, "gitbucket-cd-run-output")
+      reader.setDaemon(true)
+      reader.start()
+
+      val deadline = System.currentTimeMillis() + timeoutMillis
+      var timedOut = false
+      while (process.isAlive && !canceled.get() && !timedOut) {
+        if (System.currentTimeMillis() >= deadline) {
+          timedOut = true
+          sb.append(timeoutMessage)
+        }
+        try {
+          Thread.sleep(100)
+        } catch {
+          case _: InterruptedException =>
+            Thread.currentThread().interrupt()
+            canceled.set(true)
+        }
+        if (timedOut || canceled.get()) {
+          process.destroyForcibly()
         }
       }
-    }, "gitbucket-cd-run-output")
-    reader.setDaemon(true)
-    reader.start()
-
-    val deadline = System.currentTimeMillis() + timeoutMillis
-    var timedOut = false
-    while (process.isAlive && !canceled.get() && !timedOut) {
-      if (System.currentTimeMillis() >= deadline) {
-        timedOut = true
-        sb.append("DEPLOY TIMEOUT: deployment time limit exceeded, killing the process\n")
+      val exitCode = if (process.isAlive) -1 else process.exitValue()
+      try reader.join(2000) catch { case _: InterruptedException => () }
+      if (canceled.get()) {
+        sb.append("Deployment canceled.\n")
+      } else if (exitCode != 0 && !timedOut && appendExitCodeOnFailure) {
+        sb.append(s"EXIT CODE: $exitCode\n")
       }
-      try {
-        Thread.sleep(100)
-      } catch {
-        case _: InterruptedException =>
-          Thread.currentThread().interrupt()
-          canceled.set(true)
-      }
-      if (timedOut || canceled.get()) {
-        process.destroyForcibly()
-      }
+      ProcessResult(exitCode, timedOut)
+    } finally {
+      processRef.set(None)
     }
-    val exitCode = if (process.isAlive) -1 else process.exitValue()
-    try reader.join(2000) catch { case _: InterruptedException => () }
-    if (canceled.get()) {
-      sb.append("Deployment canceled.\n")
-    } else if (exitCode != 0 && !timedOut) {
-      sb.append(s"EXIT CODE: $exitCode\n")
-    }
-    ProcessResult(exitCode, timedOut)
   }
 }

@@ -1,14 +1,31 @@
 @(repository: gitbucket.core.service.RepositoryService.RepositoryInfo,
   run: io.github.gitbucket.cd.model.CDRun,
   log: String,
-  canManualActions: Boolean)(implicit context: gitbucket.core.controller.Context)
+  canManualActions: Boolean,
+  info: Option[Any],
+  error: Option[Any])(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
 @import io.github.gitbucket.cd.view.CDViews
+@import io.github.gitbucket.cd.util.CDRetry
 @gitbucket.core.html.main(s"Deployment run #${run.runNumber} - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
+    @gitbucket.core.helper.html.information(info)
+    @gitbucket.core.helper.html.error(error)
     <div id="cd-run-app">
       <div class="head" style="height: 24px;">
         <div class="pull-right">
+          @if(canManualActions && CDRetry.isRetryable(run)){
+            <form method="post" action="@url(repository)/deployments/runs/@run.runNumber/retry" style="display: inline;" onsubmit="return confirm('Retry run #@run.runNumber? A new deployment run will be queued.');">
+              <input type="submit" class="btn btn-sm btn-warning" value="Retry run"/>
+            </form>
+          } else if(canManualActions && run.status == "failure" && run.triggerType == "manual"){
+            @run.targetKey match {
+              case Some(target) => {
+                <a href="@url(repository)/deployments/@target" class="btn btn-sm btn-warning">Retry via Promote / Rollback</a>
+              }
+              case None => {}
+            }
+          }
           @if(canManualActions && (run.status == "waiting" || run.status == "queued" || run.status == "running")){
             <form method="post" action="@url(repository)/deployments/runs/@run.runNumber/cancel" style="display: inline;" onsubmit="return confirm('Cancel run #@run.runNumber?');">
               <input type="submit" class="btn btn-sm btn-danger" value="Cancel run"/>
@@ -45,6 +62,10 @@
               <dl class="dl-horizontal" style="margin-bottom: 0;">
                 <dt>Actor</dt>
                 <dd>@run.actor</dd>
+                @if(run.retryOfRunNumber.isDefined){
+                  <dt>Retry of</dt>
+                  <dd><a href="@url(repository)/deployments/runs/@run.retryOfRunNumber.get">#@run.retryOfRunNumber.get</a></dd>
+                }
                 @if(run.targetKey.isDefined){
                   <dt>Target</dt>
                   <dd><code>@run.targetKey.get</code>@for(env <- run.environmentKey){ / <code>@env</code> }</dd>

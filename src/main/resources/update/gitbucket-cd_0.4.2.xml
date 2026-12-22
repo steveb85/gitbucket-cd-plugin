@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<changeSet>
+  <!-- Link a retried run to the failed run that requested it. -->
+  <addColumn tableName="CD_RUN_DETAIL">
+    <column name="RETRY_OF_RUN_NUMBER" type="int" nullable="true"/>
+  </addColumn>
+</changeSet>

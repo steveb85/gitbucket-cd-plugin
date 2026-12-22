@@ -6,7 +6,7 @@ import gitbucket.core.model.CommitState
 import gitbucket.core.model.Profile.profile.blockingApi._
 import gitbucket.core.service.{AccountService, CommitStatusService, RepositoryService, SystemSettingsService}
 import io.github.gitbucket.cd.model.{CDConfig, CDRun}
-import io.github.gitbucket.cd.util.CDStatus
+import io.github.gitbucket.cd.util.{CDRetry, CDStatus}
 
 trait CDRunTriggerService { self: CDService with AccountService with RepositoryService with CommitStatusService with SystemSettingsService with CDRunControl =>
 
@@ -39,7 +39,8 @@ trait CDRunTriggerService { self: CDService with AccountService with RepositoryS
     operationId: Option[String] = None,
     reason: Option[String] = None,
     postStatus: Boolean = true,
-    gateOnContexts: Boolean = true
+    gateOnContexts: Boolean = true,
+    retryOfRunNumber: Option[Int] = None
   )(implicit s: Session): CDRun = {
     val now = new Date()
     val requiredContexts =
@@ -82,7 +83,8 @@ trait CDRunTriggerService { self: CDService with AccountService with RepositoryS
       startTime = None,
       endTime = None,
       exitCode = None,
-      logOutput = None
+      logOutput = None,
+      retryOfRunNumber = retryOfRunNumber
     )
     saveCDRun(run)
     if (postStatus) {
@@ -96,5 +98,58 @@ trait CDRunTriggerService { self: CDService with AccountService with RepositoryS
       CDRunManager.submit(run, currentBaseUrl)
     }
     run
+  }
+
+  /**
+   * Retries a failed non-manual run by creating a new run with the same commit/context and the
+   * current CD configuration. The failed run stays unchanged; the new run records the link back
+   * through `retryOfRunNumber`.
+   */
+  def retryCDRun(
+    userName: String,
+    repositoryName: String,
+    runNumber: Int,
+    actor: String
+  )(implicit s: Session): Either[String, CDRun] = {
+    loadCDRun(userName, repositoryName, runNumber) match {
+      case None =>
+        Left(s"Run #$runNumber was not found.")
+      case Some(original) =>
+        CDRetry.validate(original, loadCDConfig(userName, repositoryName)) match {
+          case Left(message) =>
+            Left(message)
+          case Right(config) if getRepository(userName, repositoryName).isEmpty =>
+            Left(s"Repository '$userName/$repositoryName' was not found.")
+          case Right(config) =>
+            Right(triggerCDRun(
+              config = config,
+              triggerType = original.triggerType,
+              action = original.action,
+              sourceUserName = original.sourceUserName,
+              sourceRepositoryName = original.sourceRepositoryName,
+              buildBranch = original.buildBranch,
+              sha = original.sha,
+              commitMessage = original.commitMessage,
+              commitUserName = original.commitUserName,
+              commitMailAddress = original.commitMailAddress,
+              commitBeforeSha = original.commitBeforeSha,
+              actor = actor,
+              pullRequestId = original.pullRequestId,
+              pullRequestTitle = original.pullRequestTitle,
+              pullRequestTargetBranch = original.pullRequestTargetBranch,
+              releaseTag = original.releaseTag,
+              releaseName = original.releaseName,
+              targetKey = original.targetKey,
+              environmentKey = original.environmentKey,
+              artifactId = original.artifactId,
+              priorArtifactId = original.priorArtifactId,
+              operationId = None,
+              reason = original.reason,
+              postStatus = original.postStatus,
+              gateOnContexts = true,
+              retryOfRunNumber = Some(original.runNumber)
+            ))
+        }
+    }
   }
 }

@@ -86,7 +86,14 @@ class CDController extends ControllerBase
     val session: Session = request2Session(request)
     params("runNumber").toIntOption.flatMap(n => loadCDRun(repository.owner, repository.name, n)(session)) match {
       case Some(run) =>
-        gitbucket.cd.html.output(repository, run, currentOutput(run), canManualAction(repository))
+        gitbucket.cd.html.output(
+          repository,
+          run,
+          currentOutput(run),
+          canManualAction(repository),
+          flash.get("info"),
+          flash.get("error")
+        )
       case None => NotFound()
     }
   })
@@ -126,6 +133,32 @@ class CDController extends ControllerBase
       }
     }
     redirect(redirectUrl)
+  })
+
+  post("/:owner/:repository/deployments/runs/:runNumber/retry")(referrersOnly { repository =>
+    val session: Session = request2Session(request)
+    val requestedRunNumber = params("runNumber").toIntOption
+    val redirectUrl = requestedRunNumber.map(n => runUrl(repository, n)).getOrElse(runsUrl(repository))
+    if (!canManualAction(repository)) {
+      flash.update("error", "You do not have permission to retry deployment runs.")
+      redirect(redirectUrl)
+    } else {
+      requestedRunNumber match {
+        case Some(runNumber) =>
+          val actor = context.loginAccount.map(_.userName).getOrElse("")
+          retryCDRun(repository.owner, repository.name, runNumber, actor)(session) match {
+            case Left(message) =>
+              flash.update("error", message)
+              redirect(redirectUrl)
+            case Right(retried) =>
+              flash.update("info", s"Run #$runNumber retried as run #${retried.runNumber}.")
+              redirect(runUrl(repository, retried.runNumber))
+          }
+        case None =>
+          flash.update("error", "Invalid run number.")
+          redirect(redirectUrl)
+      }
+    }
   })
 
   post("/:owner/:repository/deployments/:target/actions")(referrersOnly { repository =>
@@ -406,6 +439,9 @@ class CDController extends ControllerBase
 
   private def runsUrl(repository: RepositoryInfo): String =
     s"${context.path}/${repository.owner}/${repository.name}/deployments/runs"
+
+  private def runUrl(repository: RepositoryInfo, runNumber: Int): String =
+    s"${context.path}/${repository.owner}/${repository.name}/deployments/runs/$runNumber"
 
   private def canManualAction(repository: RepositoryInfo): Boolean = {
     val session: Session = request2Session(request)

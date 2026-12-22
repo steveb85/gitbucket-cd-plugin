@@ -57,6 +57,12 @@ class MigrationSpec extends AnyFunSuite {
         names.toSet
       }
       assert(!targetColumns.contains("ADAPTER"))
+      val runDetailColumns = Using.resource(conn.getMetaData.getColumns(null, null, "CD_RUN_DETAIL", null)) { rs =>
+        val names = scala.collection.mutable.Set.empty[String]
+        while (rs.next()) names += rs.getString("COLUMN_NAME").toUpperCase
+        names.toSet
+      }
+      assert(runDetailColumns.contains("RETRY_OF_RUN_NUMBER"))
     } finally {
       conn.close()
     }

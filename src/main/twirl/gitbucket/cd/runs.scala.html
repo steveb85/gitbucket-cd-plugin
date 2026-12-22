@@ -5,6 +5,7 @@
   error: Option[Any])(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
 @import io.github.gitbucket.cd.view.CDViews
+@import io.github.gitbucket.cd.util.CDRetry
 @gitbucket.core.html.main(s"Deployment runs - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     @gitbucket.core.helper.html.information(info)
@@ -41,7 +42,15 @@
         <tbody>
           @for(run <- runs){
             <tr>
-              <td><a href="@url(repository)/deployments/runs/@run.runNumber" class="strong">#@run.runNumber</a></td>
+              <td>
+                <a href="@url(repository)/deployments/runs/@run.runNumber" class="strong">#@run.runNumber</a>
+                @run.retryOfRunNumber match {
+                  case Some(original) => {
+                    <div class="muted">retry of <a href="@url(repository)/deployments/runs/@original">#@original</a></div>
+                  }
+                  case None => {}
+                }
+              </td>
               <td><span class="label @CDViews.runStatusClass(run.status)">@CDViews.runStatusLabel(run.status)</span></td>
               <td>
                 @CDViews.runTriggerLabel(run.triggerType)
@@ -82,6 +91,13 @@
               </td>
               <td class="text-right">
                 <a href="@url(repository)/deployments/runs/@run.runNumber" class="btn btn-sm btn-default">Log</a>
+                @if(canManualActions && CDRetry.isRetryable(run)){
+                  <form method="post" action="@url(repository)/deployments/runs/@run.runNumber/retry" style="display: inline;" onsubmit="return confirm('Retry run #@run.runNumber? A new deployment run will be queued.');">
+                    <input type="submit" class="btn btn-sm btn-warning" value="Retry"/>
+                  </form>
+                } else if(canManualActions && run.status == "failure" && run.triggerType == "manual" && run.targetKey.isDefined){
+                  <a href="@url(repository)/deployments/@run.targetKey.get" class="btn btn-sm btn-warning">Retry via target</a>
+                }
                 @if(canManualActions && !CDViews.runStatusClass(run.status).equals("label-default") && (run.status == "waiting" || run.status == "queued" || run.status == "running")){
                   <form method="post" action="@url(repository)/deployments/runs/@run.runNumber/cancel" style="display: inline;" onsubmit="return confirm('Cancel run #@run.runNumber?');">
                     <input type="submit" class="btn btn-sm btn-danger" value="Cancel"/>
