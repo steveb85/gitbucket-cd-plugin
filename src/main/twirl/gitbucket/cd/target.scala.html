@@ -7,20 +7,20 @@
   error: Option[Any])(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
 @import io.github.gitbucket.cd.view.CDViews
-@gitbucket.core.html.main(s"${detail.target.displayName} - CD - ${repository.owner}/${repository.name}", Some(repository)) {
+@gitbucket.core.html.main(s"${detail.target.displayName} - Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     @gitbucket.core.helper.html.information(info)
     @gitbucket.core.helper.html.error(error)
     <div class="head" style="height: 24px;">
       <div class="pull-right">
-        <a href="@url(repository)/deployments" class="btn btn-sm btn-default">CD overview</a>
+        <a href="@url(repository)/deployments" class="btn btn-sm btn-default">Deployments overview</a>
         @if(isOwner){
           <a href="@url(repository)/settings/deployments?edit=@detail.target.targetKey" class="btn btn-sm btn-default">
             <i class="octicon octicon-gear"></i> Edit target
           </a>
         }
       </div>
-      <a href="@url(repository)/deployments">CD</a> / @detail.target.displayName
+      <a href="@url(repository)/deployments">Deployments</a> / @detail.target.displayName
     </div>
 
     <div class="panel panel-default">
@@ -52,7 +52,7 @@
     </p>
 
     @if(canManualActions && !cdConfigured){
-      <div class="alert alert-info">CD is not configured for this repository. Configure the deployment script in Settings → CD before requesting manual actions.</div>
+      <div class="alert alert-info">CD is not configured for this repository. Configure the deployment script in Settings → Deployments before requesting manual actions.</div>
     }
 
     <div class="head">Environments</div>
@@ -65,14 +65,26 @@
             <div class="panel panel-default">
               <div class="panel-heading">
                 <strong>@env.environment</strong>
-                <span class="pull-right"><span class="label @env.statusClass">@env.statusLabel</span></span>
               </div>
               <div class="panel-body">
                 @if(!env.isKnown){
+                  <p style="margin-bottom: 8px;">
+                    <span class="label @env.statusClass" title="Environment state reported by the CD script">@env.statusLabel</span>
+                  </p>
                   <p class="muted" style="margin-bottom: 8px;">No deployment state has been reported for this environment yet.</p>
                 } else {
+                  <div style="margin-bottom: 8px; white-space: normal;">
+                    <span class="label @env.statusClass" title="Environment state reported by the CD script">@env.statusLabel</span>
+                    @for(css <- env.healthClass; health <- env.healthLabel){
+                      <span class="label @css" title="Health reported by the CD script">Health: @health</span>
+                    }
+                    @for(label <- env.verificationLabel; css <- env.verificationClass){
+                      <span class="label @css" title="Verification status of the deployed artifact">Checks: @label</span>
+                    }
+                    <span class="label @env.comparisonClass" title="Commit graph comparison with integration ref @detail.target.integrationRef; not an affected-app count">vs @detail.target.integrationRef: @env.comparisonLabel</span>
+                  </div>
                   <dl class="dl-horizontal" style="margin-bottom: 0;">
-                    <dt>Current artifact</dt>
+                    <dt>Deployed artifact</dt>
                     <dd>
                       @env.artifactLabel match {
                         case Some(label) => {
@@ -107,8 +119,6 @@
                         }
                       }
                     </dd>
-                    <dt>Health</dt>
-                    <dd>@env.healthLabel.getOrElse("Unknown")</dd>
                     <dt>Observed</dt>
                     <dd>
                       @env.observedAt match {
@@ -134,8 +144,6 @@
                         }
                       }
                     </dd>
-                    <dt>vs integration</dt>
-                    <dd class="muted">@env.comparisonLabel</dd>
                   </dl>
                   @for(note <- env.note){
                     <div class="muted" style="margin-top: 6px;">@note</div>
@@ -147,7 +155,7 @@
                   @defining(detail.artifacts.filter(_.eligibleForAction)){ eligible =>
                     <div class="strong" style="margin-bottom: 4px;">Change this environment</div>
                     <div class="muted" style="margin-bottom: 8px;">
-                      Currently observed:
+                      Observed artifact:
                       @if(env.artifactLabel.isDefined){
                         <strong>@env.artifactLabel.get</strong>
                       } else {
@@ -194,7 +202,7 @@
                       </form>
                       <div class="muted" style="margin-top: 6px;">
                         Promote moves to the selected verified artifact; Rollback restores an older verified artifact.
-                        Confirmation is bound to the currently observed artifact:
+                        Confirmation is bound to the observed environment artifact:
                         @if(env.artifactId.isDefined){
                           <code title="@env.artifactId.get">@env.compactArtifactId.getOrElse(env.artifactId.get)</code>
                         } else {

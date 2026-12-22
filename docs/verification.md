@@ -5,7 +5,9 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Automated tests
 
-- Unit/H2 suite: **70 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled.
+- Unit/H2 suite: **71 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
+  dependencies use Testcontainers 1.21.4 (Docker API 1.44-compatible) with `testcontainers-scala`
+  0.43.0.
 - Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
 
   ```bash
@@ -17,8 +19,23 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.4**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.5**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.5
+
+- **UI badge/naming smoke (10 checks):** settings page title is `Deployments settings`, with
+  radio **CD script / CD file** fields and no executor dropdown; runs/run pages use
+  `Deployments` breadcrumbs and Build-style badges/dark log.
+- Overview shows per-environment badges: `v2.0.5` sandpit is `Deployed`, `Health: Healthy`,
+  `Checks: Verified`, `vs staging: Matches staging`; `v2.0.4` production is `Deployed`,
+  `Health: Healthy`, `Checks: Verified`, `vs staging: 1 behind staging`; no ambiguous `Current`
+  badge or `Current with staging` label.
+- Target page cards show `Deployed artifact`, the four badges, observed commit/time, previous
+  artifact, candidate chooser, Promote/Rollback and collapsed verification evidence. Full long
+  artifact IDs are absent from visible text (compact IDs shown; full IDs remain in tooltips).
+- Shared-alternates checkout, failed-run retry, temporary-token API read and both
+  `gitbucket-cd-worker-*` threads continue to pass.
 
 ### 0.4.4
 

@@ -3,6 +3,32 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.5] - 2026-12-21
+
+### Changed
+
+- Restored **Deployments** naming for the repository side-nav menu, settings tab and page
+  breadcrumbs (0.4.4's **CD** label was less clear in navigation; URLs remain `/deployments...`).
+- Overview and target environment cards now show separate fact badges:
+  - **State** — reported environment state (`Deployed`, `Pending`, `Failed`, `Rolled back`,
+    `Unknown`); the reported `current` state is displayed as `Deployed` rather than `Current` so it
+    is not confused with branch drift or health.
+  - **Health** — script-reported health (`Healthy`, `Degraded`, `Unhealthy`, `Unknown`).
+  - **Checks** — verification status of the deployed artifact (`Verified`, `Failed`, `Pending`,
+    `Unknown`).
+  - **vs `<integrationRef>`** — commit-graph drift (`Matches <ref>`, `N behind <ref>`,
+    `N ahead of <ref>`, `Unknown`).
+- Removed the misleading row-level “vs integration” overview column (which used one latest
+  deployed SHA); each environment now shows its own drift badge. Target summary labels no longer
+  use `Current`: `Latest artifact deployed to all environments`,
+  `Latest artifact deployed to <env> only`, `Verified candidate available`, etc.
+- Target cards label the deployed artifact as **Deployed artifact** and use `Observed artifact`
+  in the manual action chooser.
+- Build fix: Testcontainers test dependencies upgraded to **1.21.4** (override for
+  `testcontainers`, `jdbc`, `mysql`, `postgresql`) so GitHub Actions' Docker daemon accepts the
+  client API version (1.21.3 defaulted to Docker API 1.32; daemons now require ≥1.40).
+- No database migration (version-only plugin update).
+
 ## [0.4.4] - 2026-12-21
 
 ### Changed

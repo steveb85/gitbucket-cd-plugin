@@ -85,14 +85,17 @@ class CDViewsSpec extends AnyFunSuite {
     val row = view.rows.head
     val sandpit = row.cells.find(_.environment == "sandpit").get
     val live = row.cells.find(_.environment == "live").get
-    assert(sandpit.isKnown && sandpit.statusLabel == "Current" && sandpit.artifactLabel.contains("v2.0.4"))
+    assert(sandpit.isKnown && sandpit.statusLabel == "Deployed" && sandpit.artifactLabel.contains("v2.0.4"))
     assert(sandpit.shortSha.contains("abcdef1"))
     assert(sandpit.healthLabel.contains("Healthy"))
+    assert(sandpit.healthClass.contains(CDViews.LabelSuccess))
+    assert(sandpit.verificationLabel.contains("Verified"))
+    assert(sandpit.verificationClass.contains(CDViews.LabelSuccess))
     assert(!live.isKnown && live.statusLabel == "Unknown" && live.artifactLabel.isEmpty)
-    assert(row.statusLabel == "Deployed to sandpit")
+    assert(row.statusLabel == "Latest artifact deployed to sandpit only")
   }
 
-  test("overview marks a target Current once every configured environment runs the latest verified artifact") {
+  test("overview marks latest artifact deployed to all environments separately from env drift badges") {
     val a = artifact()
     val view = CDViews.overview(
       targets = Seq(target()),
@@ -102,8 +105,37 @@ class CDViewsSpec extends AnyFunSuite {
       artifactsByTarget = Map("core-be" -> Seq(a)),
       compare = (_, _) => CDCompare.Counts(0, 0, "staging")
     )
-    assert(view.rows.head.statusLabel == "Current")
+    assert(view.rows.head.statusLabel == "Latest artifact deployed to all environments")
     assert(view.rows.head.statusClass == CDViews.LabelSuccess)
+    assert(view.rows.head.cells.forall(c => c.statusLabel == "Deployed" && c.comparisonClass == CDViews.LabelSuccess))
+  }
+
+  test("overview separates deployed state, health, checks and drift versus integration ref") {
+    val a = artifact()
+    val sandpit = state(env = "sandpit", observedSha = Some("1111111111111111"))
+    val production = state(env = "production", observedSha = Some("2222222222222222"))
+    val view = CDViews.overview(
+      targets = Seq(target(integrationRef = "sandpit")),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = Seq(sandpit, production),
+      artifactsByTarget = Map("core-be" -> Seq(a)),
+      compare = (sha, ref) => if (sha == "2222222222222222") CDCompare.Counts(0, 1, ref) else CDCompare.Counts(0, 0, ref)
+    )
+    val cells = view.rows.head.cells
+    val sandpitCell = cells.find(_.environment == "sandpit").get
+    val productionCell = cells.find(_.environment == "production").get
+    assert(sandpitCell.statusLabel == "Deployed")
+    assert(sandpitCell.healthLabel.contains("Healthy"))
+    assert(sandpitCell.healthClass.contains(CDViews.LabelSuccess))
+    assert(sandpitCell.verificationLabel.contains("Verified"))
+    assert(sandpitCell.verificationClass.contains(CDViews.LabelSuccess))
+    assert(sandpitCell.comparisonLabel == "Matches sandpit")
+    assert(sandpitCell.comparisonClass == CDViews.LabelSuccess)
+    assert(productionCell.statusLabel == "Deployed")
+    assert(productionCell.comparisonLabel == "1 behind sandpit")
+    assert(productionCell.comparisonClass == CDViews.LabelWarning)
+    assert(view.rows.head.statusLabel == "Latest artifact deployed to all environments")
   }
 
   test("overview surfaces failed latest verification and deployment status") {
@@ -272,8 +304,20 @@ class CDViewsSpec extends AnyFunSuite {
     assert(CDViews.verificationLabel("VERIFIED") == "Verified")
     assert(CDViews.verificationLabel("something") == "Something")
     assert(CDViews.verificationClass("something") == CDViews.LabelDefault)
+    assert(CDViews.environmentStatusLabel("current") == "Deployed")
+    assert(CDViews.environmentStatusLabel("deployed") == "Deployed")
     assert(CDViews.environmentStatusLabel("rolled_back") == "Rolled back")
-    assert(CDViews.environmentStatusClass("rolled_back") == CDViews.LabelInfo)
+    assert(CDViews.environmentStatusClass("current") == CDViews.LabelInfo)
+    assert(CDViews.environmentStatusClass("rolled_back") == CDViews.LabelDefault)
+    assert(CDViews.healthBadgeClass("healthy") == CDViews.LabelSuccess)
+    assert(CDViews.healthBadgeClass("degraded") == CDViews.LabelWarning)
+    assert(CDViews.healthBadgeClass("unhealthy") == CDViews.LabelDanger)
+    assert(CDViews.healthBadgeClass("other") == CDViews.LabelDefault)
+    assert(CDViews.comparisonBadgeClass(CDCompare.Counts(0, 0, "sandpit")) == CDViews.LabelSuccess)
+    assert(CDViews.comparisonBadgeClass(CDCompare.Counts(0, 1, "sandpit")) == CDViews.LabelWarning)
+    assert(CDViews.comparisonBadgeClass(CDCompare.Counts(2, 0, "sandpit")) == CDViews.LabelInfo)
+    assert(CDViews.comparisonBadgeClass(CDCompare.Counts(1, 1, "sandpit")) == CDViews.LabelWarning)
+    assert(CDViews.comparisonBadgeClass(CDCompare.Unknown) == CDViews.LabelDefault)
     assert(CDViews.operationStatusLabel("running") == "Running")
     assert(CDViews.operationStatusClass("running") == CDViews.LabelWarning)
     assert(CDViews.humanize("deploy") == "Deploy")

@@ -42,12 +42,12 @@ Requirements:
 
 Install:
 
-1. Download `gitbucket-cd-plugin-0.4.4.jar` from
+1. Download `gitbucket-cd-plugin-0.4.5.jar` from
    [the releases page](https://github.com/steveb85/gitbucket-cd-plugin/releases).
 2. Copy the JAR into `GITBUCKET_HOME/plugins/`. If using the CI plugin too, copy
    `gitbucket-ci-plugin-1.13.5.jar` alongside it.
 3. Restart GitBucket. Liquibase migrations run automatically on load.
-4. Enable CD per repository in **Settings → CD**.
+4. Enable CD per repository in **Settings → Deployments**.
 
 > **Security:** Like the CI plugin, this plugin executes arbitrary configured scripts/files on
 > the GitBucket host. Do not expose it in an untrusted public environment; keep repository and
@@ -56,11 +56,11 @@ Install:
 
 ### Quick start
 
-1. Open the repository's **Settings → CD** tab, tick **Enable CD**, and choose the **CD script**
+1. Open the repository's **Settings → Deployments** tab, tick **Enable CD**, and choose the **CD script**
    (inline shell) or **CD file** (script in your repository) radio option.
 2. Optionally set **Required status checks** (default `gitbucket-ci`) to gate hook-triggered runs
    on commit statuses.
-3. Optionally add **Targets** and environments for the CD overview and manual actions.
+3. Optionally add **Targets** and environments for the Deployments overview and manual actions.
 4. Push, open/update or merge a pull request, or create a release (when enabled) to queue a run.
    View runs and logs under the repository's **CD** tab.
 
@@ -68,14 +68,14 @@ Install:
 
 | Plugin version | GitBucket version | Notes |
 |----------------|-------------------|-------|
-| 0.4.x (current 0.4.4) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
+| 0.4.x (current 0.4.5) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
 
 See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/verification.md](docs/verification.md)
 for the test/smoke coverage recorded for each release.
 
 ## How it works
 
-- **One configuration per repository** (Settings → CD):
+- **One configuration per repository** (Settings → Deployments):
   - **Enable CD** — while disabled there are no CD hooks or manual actions.
   - **CD script / CD file** — radio choice matching the CI plugin's Build script / Build file
     layout; both fields are shown and the selected one is used. CD script runs inline shell
@@ -120,18 +120,22 @@ for the test/smoke coverage recorded for each release.
   failed run and its log stay unchanged, and the new run links back via `RETRY_OF_RUN_NUMBER`.
   Failed `manual` runs do not get a one-click retry — the run page links to the target page's
   Promote/Rollback flow so confirmation, artifact policy and the environment lock are re-applied.
-- **Manual actions:** on a target detail page (CD → target), each environment has a state card
-  showing the current/previous artifact, source commit, health and observed time. An authorized
+- **Manual actions:** on a target detail page (Deployments → target), each environment has a state card
+  showing the deployed/previous artifact, source commit, health and observed time. An authorized
   user selects a verified retained artifact from the candidate list (release label primary, compact
   digest/commit, verification/build info) and clicks **Promote** or **Rollback**. The plugin
   validates policy, locks the target+environment, creates a `pending` operation, queues a manual CD
   run of the same configured script, and updates the operation when the run finishes. A second
   operation is rejected while one is active. Active runs/operations can be canceled.
-- **CD view:** target/environment overview matrix using release labels first and compact IDs,
-  ahead/behind against the integration ref, per-environment cards and candidate choices, compact
-  artifact/verification history (evidence collapsed per artifact), and compact operation history
-  with links to deployment runs. Run history and run logs use the CI Build history/output styling
-  (badges, dark log panel) and support retry/cancel.
+- **Deployments view:** target/environment overview matrix using release labels first and compact
+  IDs. Each environment shows separate badges: reported **state** (`Deployed`/`Pending`/`Failed`/
+  `Rolled back`/`Unknown`), reported **health** (`Health: Healthy` etc), artifact **checks**
+  (`Checks: Verified`/`Failed`/`Pending`/`Unknown`) and **commit drift vs the integration ref**
+  (`Matches sandpit`, `1 behind sandpit`, `N ahead of sandpit`). The target detail page has
+  per-environment cards, verified candidate choices, compact artifact/verification history (evidence
+  collapsed per artifact) and compact operation history with links to deployment runs. Run history
+  and run logs use the CI Build history/output styling (badges, dark log panel) and support
+  retry/cancel.
 - **Reporting API + service tokens:** scripts can report artifacts, verification evidence, observed
   environment state and operations through `/api/cd/v1` using a repository-scoped `report` token
   (or a site administrator). A temporary report token is injected into every CD run as
@@ -145,7 +149,7 @@ for the test/smoke coverage recorded for each release.
   break release creation. Both load orders are covered by smoke tests; standalone installs of
   either plugin work through their own release controller.
 
-## Settings → CD
+## Settings → Deployments
 
 Per repository owners configure:
 
@@ -223,14 +227,15 @@ elif [ "$CD_BRANCH" = "staging" ]; then
 fi
 ```
 
-## CD UI
+## Deployments UI
 
-- `/:owner/:repository/deployments` — **CD** overview matrix: release labels primary, compact
-  artifact IDs/commits, reported states per environment, latest reported artifact, ahead/behind and
-  target status.
-- `/:owner/:repository/deployments/:target` — target/environment cards with current/previous
-  artifact, observed commit, health/time, candidate artifact chooser and Promote/Rollback actions,
-  compact artifact/verification history with collapsed evidence, and compact operation history.
+- `/:owner/:repository/deployments` — **Deployments** overview matrix: release labels primary,
+  compact artifact IDs/commits, per-environment badges for reported state, health, checks and
+  commit drift vs the integration ref, latest reported artifact and target status.
+- `/:owner/:repository/deployments/:target` — target/environment cards with deployed/previous
+  artifact, four fact badges, observed commit/time, candidate artifact chooser and Promote/Rollback
+  actions, compact artifact/verification history with collapsed evidence, and compact operation
+  history.
 - `/:owner/:repository/deployments/runs` — Build-style run history with badges, trigger/action,
   branch/PR/release, commit, target/environment, actor, timing, logs/cancel/retry and `retry of #N`.
 - `/:owner/:repository/deployments/runs/:runNumber` — Build-style run summary with badge and dark
@@ -428,14 +433,14 @@ CD_URL="$CD_API_URL" CD_SERVICE_TOKEN="$CD_REPORT_TOKEN" \
 
 ## Coexistence with the CI plugin
 
-| | CI plugin (1.13.5) | CD plugin (0.4.4) |
+| | CI plugin (1.13.5) | CD plugin (0.4.5) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.4.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.5.jar` |
 | Tables | `CI_*` | `CD_*` |
-| Repository menu | Build (`/build`) | CD (`/deployments`) |
-| Settings tab | Build (`settings/build`) | CD (`settings/deployments`) |
+| Repository menu | Build (`/build`) | Deployments (`/deployments`) |
+| Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
 | Admin page | Build (`/admin/build`) | CD Tokens (`/admin/cd`) |
 | API prefix | `/api/circleci/v1.1/*`, `/api/v3/*` guards | `/api/cd/v1/*` |
 | Commit status context | `gitbucket-ci` | `gitbucket-cd` |
@@ -454,7 +459,7 @@ because CD workspaces are checked out with a native `git` process rather than JG
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.4.4.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.5.jar
 ```
 
 Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip them with:
@@ -470,7 +475,12 @@ GitHub Actions runs `sbt test` and `sbt assembly` on Java 17 and 25. See
 
 See [CHANGELOG.md](CHANGELOG.md).
 
-- **0.4.4** — UI refresh: **CD** menu/settings label, Build-style radio **CD script / CD file**
+- **0.4.5** — UI clarity: restored **Deployments** navigation; separated environment state
+  (`Deployed`/`Failed`/...), **Health**, **Checks** and **vs integration ref** drift badges;
+  renamed reported state `Current` to `Deployed`; removed the misleading row-level integration
+  comparison; added `Matches <ref>` drift wording. CI fix: Testcontainers 1.21.4 for current Docker
+  API compatibility.
+- **0.4.4** — UI refresh: Build-style radio **CD script / CD file**
   settings layout, release labels primary with compact artifact/operation IDs, per-environment
   cards and candidate chooser on target pages, and Build-style run history/log pages.
 - **0.4.3** — native workspace clone uses `git --shared` alternates instead of `--local` hardlinks,

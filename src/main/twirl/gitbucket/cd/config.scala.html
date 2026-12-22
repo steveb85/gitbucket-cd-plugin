@@ -7,7 +7,7 @@
   info: Option[Any],
   error: Option[Any])(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
-@gitbucket.core.html.main(s"CD settings - ${repository.owner}/${repository.name}", Some(repository)) {
+@gitbucket.core.html.main(s"Deployments settings - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("settings", repository) {
     @gitbucket.core.settings.html.menu("deployments", repository) {
       @gitbucket.core.helper.html.information(info)
@@ -31,7 +31,7 @@
                 </label>
                 <div class="normal muted">
                   When enabled, the hooks below queue deployment runs and manual Promote/Rollback actions are available
-                  from the CD tab.
+                  from the Deployments tab.
                 </div>
               </fieldset>
               <fieldset class="form-group">
@@ -130,7 +130,7 @@
         <div class="panel-heading strong">Deployable targets</div>
         <div class="panel-body">
           <p class="muted">
-            Targets and environments are deployment status metadata shown in the CD overview and used as
+            Targets and environments are deployment status metadata shown in the Deployments overview and used as
             options for manual Promote/Rollback. The configured CD script decides what each target/environment means.
             Keys use lowercase letters, digits, hyphens and underscores.
           </p>

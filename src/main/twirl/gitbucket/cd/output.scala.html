@@ -7,7 +7,7 @@
 @import gitbucket.core.view.helpers._
 @import io.github.gitbucket.cd.view.CDViews
 @import io.github.gitbucket.cd.util.CDRetry
-@gitbucket.core.html.main(s"CD run #${run.runNumber} - ${repository.owner}/${repository.name}", Some(repository)) {
+@gitbucket.core.html.main(s"Deployment run #${run.runNumber} - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     @gitbucket.core.helper.html.information(info)
     @gitbucket.core.helper.html.error(error)
@@ -33,7 +33,7 @@
           }
           <a href="@url(repository)/deployments/runs" class="btn btn-sm btn-default">All runs</a>
         </div>
-        <a href="@url(repository)/deployments">CD</a> &gt; <a href="@url(repository)/deployments/runs">Run history</a> &gt; #@run.runNumber
+        <a href="@url(repository)/deployments">Deployments</a> &gt; <a href="@url(repository)/deployments/runs">Run history</a> &gt; #@run.runNumber
       </div>
 
       <table class="table">

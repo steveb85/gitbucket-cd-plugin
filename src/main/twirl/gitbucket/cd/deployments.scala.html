@@ -3,7 +3,7 @@
   isOwner: Boolean,
   canManualActions: Boolean)(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
-@gitbucket.core.html.main(s"CD - ${repository.owner}/${repository.name}", Some(repository)) {
+@gitbucket.core.html.main(s"Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     <div class="head" style="height: 24px;">
       <div class="pull-right">
@@ -16,14 +16,15 @@
           </a>
         }
       </div>
-      CD / Overview
+      Deployments / Overview
     </div>
     <p class="muted">
-      Read-only deployment overview. A successful build or a verified artifact is not a deployment:
-      each environment shows only state reported by the CD script, and <span class="label label-default">Unknown</span>
-      when nothing has been reported. <strong>Latest reported artifact</strong> is the newest artifact registered
-      for the target, not necessarily what is deployed. Ahead/behind compares the deployed commit with the
-      integration ref using the repository commit graph.
+      Read-only deployment overview. A verified artifact is not a deployment: each environment shows only state
+      reported by the CD script. <strong>Badges</strong> show separate facts: environment state (Deployed / Pending /
+      Failed / Rolled back / Unknown), <strong>Health</strong> as reported by the script, <strong>Checks</strong>
+      (verification status of the deployed artifact), and <strong>vs &lt;integration ref&gt;</strong> commit drift
+      from the repository commit graph (not an affected-application count). <strong>Latest reported artifact</strong>
+      is the newest verified artifact registered for the target, not necessarily what is deployed.
     </p>
     @if(overview.rows.isEmpty){
       <div class="alert alert-info">
@@ -38,10 +39,9 @@
           <tr>
             <th style="min-width: 180px;">Target</th>
             @for(environment <- overview.environments){
-              <th style="min-width: 170px;">@environment</th>
+              <th style="min-width: 190px;">@environment</th>
             }
             <th style="min-width: 180px;">Latest reported artifact</th>
-            <th>vs integration</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -51,42 +51,49 @@
               <td>
                 <a href="@url(repository)/deployments/@row.target.targetKey" class="strong">@row.target.displayName</a>
                 <div class="muted"><code>@row.target.targetKey</code></div>
-                <div class="muted">integration: <code>@row.target.integrationRef</code></div>
+                <div class="muted">integration ref: <code>@row.target.integrationRef</code></div>
               </td>
               @for(cell <- row.cells){
                 <td>
                   @if(!cell.configured){
                     <span class="muted">&mdash;</span>
-                  } else {
+                  } else if(!cell.isKnown){
                     <span class="label @cell.statusClass">@cell.statusLabel</span>
-                    @if(cell.isKnown){
-                      @for(label <- cell.artifactLabel){
-                        <div style="margin-top: 4px;"><strong>@label</strong></div>
+                    <div class="muted" style="margin-top: 4px;">no state reported</div>
+                  } else {
+                    <div style="margin-bottom: 4px; white-space: normal;">
+                      <span class="label @cell.statusClass" title="Environment state reported by the CD script">@cell.statusLabel</span>
+                      @for(css <- cell.healthClass; health <- cell.healthLabel){
+                        <span class="label @css" title="Health reported by the CD script">Health: @health</span>
                       }
-                      @for(id <- cell.compactArtifactId){
-                        <div class="monospace muted" title="@cell.artifactId.getOrElse(id)">@id</div>
+                      @for(label <- cell.verificationLabel; css <- cell.verificationClass){
+                        <span class="label @css" title="Verification status of the deployed artifact">Checks: @label</span>
                       }
-                      @for(shortSha <- cell.shortSha){
-                        <div class="muted">
-                          commit
-                          @cell.observedSha match {
-                            case Some(sha) => {
-                              <a href="@url(repository)/commit/@sha" class="monospace" title="@sha">@shortSha</a>
-                            }
-                            case None => {
-                              <span class="monospace">@shortSha</span>
-                            }
+                    </div>
+                    <div style="margin-bottom: 4px; white-space: normal;">
+                      <span class="label @cell.comparisonClass" title="Commit graph comparison with integration ref @row.target.integrationRef; not an affected-app count">vs @row.target.integrationRef: @cell.comparisonLabel</span>
+                    </div>
+                    @for(label <- cell.artifactLabel){
+                      <div style="margin-top: 4px;"><strong>@label</strong></div>
+                    }
+                    @for(id <- cell.compactArtifactId){
+                      <div class="monospace muted" title="@cell.artifactId.getOrElse(id)">@id</div>
+                    }
+                    @for(shortSha <- cell.shortSha){
+                      <div class="muted">
+                        commit
+                        @cell.observedSha match {
+                          case Some(sha) => {
+                            <a href="@url(repository)/commit/@sha" class="monospace" title="@sha">@shortSha</a>
                           }
-                        </div>
-                      }
-                      @for(date <- cell.observedAt){
-                        <div class="muted" title="@datetime(date)">@datetimeAgo(date)</div>
-                      }
-                      @for(health <- cell.healthLabel){
-                        <div class="muted">health: @health</div>
-                      }
-                    } else {
-                      <div class="muted" style="margin-top: 4px;">no state reported</div>
+                          case None => {
+                            <span class="monospace">@shortSha</span>
+                          }
+                        }
+                      </div>
+                    }
+                    @for(date <- cell.observedAt){
+                      <div class="muted" title="@datetime(date)">@datetimeAgo(date)</div>
                     }
                   }
                 </td>
@@ -109,7 +116,6 @@
                   }
                 }
               </td>
-              <td class="muted">@row.comparisonLabel</td>
               <td><span class="label @row.statusClass">@row.statusLabel</span></td>
             </tr>
           }
@@ -117,8 +123,9 @@
       </table>
       <p class="muted">
         <span class="label label-default">Unknown</span> no reported state
+        <span class="label label-info">Latest artifact deployed to all environments</span> latest verified artifact in every environment
+        <span class="label label-success">Latest artifact deployed to &lt;env&gt; only</span> not yet in all environments
         <span class="label label-info">Verified candidate available</span> verified artifact not reported as deployed
-        <span class="label label-success">Current / Deployed</span> reported deployment
         <span class="label label-danger">Failed</span> failed verification or deployment
       </p>
     }

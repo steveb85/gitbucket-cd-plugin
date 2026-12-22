@@ -23,7 +23,11 @@ case class EnvironmentStateView(
   comparisonLabel: String,
   compactArtifactId: Option[String] = None,
   previousArtifactLabel: Option[String] = None,
-  previousArtifactCompactId: Option[String] = None
+  previousArtifactCompactId: Option[String] = None,
+  healthClass: Option[String] = None,
+  verificationLabel: Option[String] = None,
+  verificationClass: Option[String] = None,
+  comparisonClass: String = "label-default"
 )
 
 case class ArtifactSummaryView(
@@ -145,8 +149,7 @@ object CDViews {
   }
 
   def environmentStatusLabel(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
-    case CDStatus.Current => "Current"
-    case CDStatus.Deployed => "Deployed"
+    case CDStatus.Current | CDStatus.Deployed => "Deployed"
     case CDStatus.DeploymentPending => "Pending"
     case CDStatus.DeploymentFailed => "Failed"
     case CDStatus.RolledBack => "Rolled back"
@@ -155,10 +158,24 @@ object CDViews {
   }
 
   def environmentStatusClass(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
-    case CDStatus.Current | CDStatus.Deployed => LabelSuccess
+    case CDStatus.Current | CDStatus.Deployed => LabelInfo
     case CDStatus.DeploymentFailed => LabelDanger
     case CDStatus.DeploymentPending => LabelWarning
-    case CDStatus.RolledBack => LabelInfo
+    case CDStatus.RolledBack => LabelDefault
+    case _ => LabelDefault
+  }
+
+  def healthBadgeClass(health: String): String = Option(health).getOrElse("").trim.toLowerCase match {
+    case "healthy" | "ok" | "passing" | "ready" | "up" => LabelSuccess
+    case "degraded" | "warning" | "warn" => LabelWarning
+    case "unhealthy" | "failed" | "error" | "critical" | "down" => LabelDanger
+    case _ => LabelDefault
+  }
+
+  def comparisonBadgeClass(result: CDCompare.Result): String = result match {
+    case CDCompare.Counts(0, 0, _) => LabelSuccess
+    case CDCompare.Counts(_, behind, _) if behind > 0 => LabelWarning
+    case CDCompare.Counts(ahead, _, _) if ahead > 0 => LabelInfo
     case _ => LabelDefault
   }
 
@@ -387,9 +404,10 @@ object CDViews {
           artifacts.find(_.artifactId == id).map(artifactLabel).getOrElse(displayArtifactLabel(id, None))
         }
         val sha = value.observedSha.orElse(artifact.map(_.sourceSha))
-        val comparisonLabel = sha
-          .map(value => compare(value, target.integrationRef).label)
-          .getOrElse(CDCompare.Unknown.label)
+        val comparisonResult = sha
+          .map(value => compare(value, target.integrationRef))
+          .getOrElse(CDCompare.Unknown)
+        val health = value.healthStatus.map(_.trim).filter(_.nonEmpty)
         EnvironmentStateView(
           environment = environment,
           configured = true,
@@ -401,14 +419,18 @@ object CDViews {
           observedSha = sha,
           shortSha = sha.map(shortSha),
           observedAt = value.observedAt,
-          healthLabel = value.healthStatus.map(_.trim).filter(_.nonEmpty).map(humanize),
+          healthLabel = Some(health.map(humanize).getOrElse("Unknown")),
           previousArtifactId = value.previousArtifactId,
           checkedSha = value.checkedSha,
           note = value.note.map(_.trim).filter(_.nonEmpty),
-          comparisonLabel = comparisonLabel,
+          comparisonLabel = comparisonResult.label,
           compactArtifactId = value.artifactId.map(compactArtifactId),
           previousArtifactLabel = previousLabel,
-          previousArtifactCompactId = value.previousArtifactId.map(compactArtifactId)
+          previousArtifactCompactId = value.previousArtifactId.map(compactArtifactId),
+          healthClass = Some(health.map(healthBadgeClass).getOrElse(LabelDefault)),
+          verificationLabel = Some(artifact.map(a => verificationLabel(a.verificationStatus)).getOrElse(verificationLabel(CDStatus.Unknown))),
+          verificationClass = Some(artifact.map(a => verificationClass(a.verificationStatus)).getOrElse(LabelDefault)),
+          comparisonClass = comparisonBadgeClass(comparisonResult)
         )
     }
   }
@@ -459,9 +481,9 @@ object CDViews {
             if (deployedTo.isEmpty) {
               ("Verified candidate available", LabelInfo)
             } else if (deployedTo.size == targetEnvironments.size) {
-              ("Current", LabelSuccess)
+              ("Latest artifact deployed to all environments", LabelSuccess)
             } else {
-              (s"Deployed to ${deployedTo.mkString(", ")}", LabelSuccess)
+              (s"Latest artifact deployed to ${deployedTo.mkString(", ")} only", LabelSuccess)
             }
           case CDStatus.VerificationFailed => ("Latest artifact failed verification", LabelDanger)
           case CDStatus.VerificationPending => ("Verification pending", LabelWarning)
@@ -477,7 +499,7 @@ object CDViews {
           val status = s.status.trim.toLowerCase
           status == CDStatus.Current || status == CDStatus.Deployed
         }) {
-          ("Current", LabelSuccess)
+          ("Environments deployed", LabelInfo)
         } else {
           ("State reported", LabelInfo)
         }

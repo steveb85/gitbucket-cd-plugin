@@ -25,7 +25,7 @@ object CDCompare {
 
   case class Counts(ahead: Int, behind: Int, integrationRef: String) extends Result {
     override def label: String = (ahead, behind) match {
-      case (0, 0) => s"Current with $integrationRef"
+      case (0, 0) => s"Matches $integrationRef"
       case (a, 0) => s"$a ahead of $integrationRef"
       case (0, b) => s"$b behind $integrationRef"
       case (a, b) => s"$a ahead, $b behind $integrationRef"

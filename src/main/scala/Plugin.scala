@@ -34,7 +34,8 @@ class Plugin extends gitbucket.core.plugin.Plugin {
     new Version("0.4.2",
       new LiquibaseMigration("update/gitbucket-cd_0.4.2.xml")),
     new Version("0.4.3"),
-    new Version("0.4.4")
+    new Version("0.4.4"),
+    new Version("0.4.5")
   )
 
   override val anonymousAccessiblePaths: Seq[String] = Seq("/api/cd/v1")
@@ -47,12 +48,12 @@ class Plugin extends gitbucket.core.plugin.Plugin {
 
   override val repositoryMenus = Seq(
     (repository: RepositoryInfo, context: Context) =>
-      Some(Link("deployments", "CD", "/deployments", Some("package")))
+      Some(Link("deployments", "Deployments", "/deployments", Some("package")))
   )
 
   override val repositorySettingTabs = Seq(
     (repository: RepositoryInfo, context: Context) =>
-      Some(Link("deployments", "CD", "settings/deployments"))
+      Some(Link("deployments", "Deployments", "settings/deployments"))
   )
 
   override val systemSettingMenus: Seq[(Context) => Option[Link]] = Seq(
