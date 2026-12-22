@@ -1,5 +1,4 @@
-gitbucket-cd-plugin
-===================
+# gitbucket-cd-plugin [![build](https://github.com/steveb85/gitbucket-cd-plugin/actions/workflows/build.yml/badge.svg)](https://github.com/steveb85/gitbucket-cd-plugin/actions/workflows/build.yml)
 
 A separate GitBucket plugin that adds deployment runs, logs, deployment status and manual
 **Promote / Rollback** actions to repositories. It is deliberately shaped like a sibling of
@@ -11,27 +10,82 @@ The configured script/file does all deployment lifting. Studio Assistant uses it
 backend rollouts from ACR images and versioned frontend bundle deployment to Azure Blob, but any
 GitBucket user can configure their own deployment script.
 
-> **Status:** `0.4.4` — CI-plugin-shaped deployment runner with hooks, commit-status gating, run
-> logs/status, target/environment deployment view, manual promote/rollback and safe retry of failed
-> automated runs. Verified with GitBucket 4.48.0 alongside CI plugin `1.13.5`. `0.4.4` refreshes
-> the UI: **CD** menu/settings label, Build-style radio **CD script / CD file** settings layout,
-> release labels primary with compact artifact/operation IDs, per-environment cards and candidate
-> chooser on target pages, and Build-style run history/log pages. `0.4.3` added CIFS-safe
-> `--shared` checkout; `0.4.2` native git checkout, OOM logging/worker recovery and Retry; `0.4.1`
-> fixed service-token and `CD_REPORT_TOKEN` access when `allow_anonymous_access=false`.
+![CD overview](docs/images/deployments.png)
+
+![CD runs](docs/images/deployment-runs.png)
+
+## Why this exists
+
+`gitbucket-ci-plugin` builds and tests pushes and pull requests and publishes commit statuses.
+This plugin covers what happens after those checks pass:
+
+- deploy from GitBucket by running one configured script/file per repository;
+- gate deployment runs on required commit statuses (by default `gitbucket-ci`), so a failed CI run
+  never executes the deployment script;
+- keep the run history, exit codes and logs for every deployment;
+- track what artifact is observed in each target environment and compare it with the integration
+  ref;
+- let authorized users safely **Promote** or **Rollback** a verified, retained artifact with an
+  explicit confirmation and environment lock — without adding a separate deployment tool.
+
+## Installation
+
+Requirements:
+
+- GitBucket **4.48.x** (verified with 4.48.0)
+- Java **17** or newer (CI also tests Java 25)
+- native `git` available on `PATH` in the GitBucket runtime (verified with git 2.34.1); CD
+  workspaces are checked out with a native `git` process rather than JGit
+- Optional: [gitbucket-ci-plugin 1.13.5 fork](https://github.com/steveb85/gitbucket-ci-plugin) for
+  CI builds and the default `gitbucket-ci` required status context. CD has no compile-time
+  dependency on the CI plugin and also works standalone.
+
+Install:
+
+1. Download `gitbucket-cd-plugin-0.4.4.jar` from
+   [the releases page](https://github.com/steveb85/gitbucket-cd-plugin/releases).
+2. Copy the JAR into `GITBUCKET_HOME/plugins/`. If using the CI plugin too, copy
+   `gitbucket-ci-plugin-1.13.5.jar` alongside it.
+3. Restart GitBucket. Liquibase migrations run automatically on load.
+4. Enable CD per repository in **Settings → CD**.
+
+> **Security:** Like the CI plugin, this plugin executes arbitrary configured scripts/files on
+> the GitBucket host. Do not expose it in an untrusted public environment; keep repository and
+> settings access restricted. Fork pull request runs are disabled by default and manual actions
+> are restricted to site administrators by default. See [Design boundaries](#design-boundaries).
+
+### Quick start
+
+1. Open the repository's **Settings → CD** tab, tick **Enable CD**, and choose the **CD script**
+   (inline shell) or **CD file** (script in your repository) radio option.
+2. Optionally set **Required status checks** (default `gitbucket-ci`) to gate hook-triggered runs
+   on commit statuses.
+3. Optionally add **Targets** and environments for the CD overview and manual actions.
+4. Push, open/update or merge a pull request, or create a release (when enabled) to queue a run.
+   View runs and logs under the repository's **CD** tab.
+
+## Compatibility
+
+| Plugin version | GitBucket version | Notes |
+|----------------|-------------------|-------|
+| 0.4.x (current 0.4.4) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
+
+See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/verification.md](docs/verification.md)
+for the test/smoke coverage recorded for each release.
 
 ## How it works
 
 - **One configuration per repository** (Settings → CD):
   - **Enable CD** — while disabled there are no CD hooks or manual actions.
   - **CD script / CD file** — radio choice matching the CI plugin's Build script / Build file
-    layout; both fields are shown and the selected one is used.
+    layout; both fields are shown and the selected one is used. CD script runs inline shell
+    commands, CD file runs a script path relative to the repository.
   - **Required status checks** — comma-separated GitBucket commit status contexts (default
     `gitbucket-ci`). Hook-triggered runs wait until every required context is `success` on the
-    commit before executing the script; a failed required context fails the run without executing it.
-    Leave empty to run immediately.
-  - **When to deploy** — **Run on release creation** (default on), **Run on pull requests from forks**
-    (default off), **Skip direct branch pushes**.
+    commit before executing the script; a failed required context fails the run without executing
+    it. Leave empty to run immediately.
+  - **When to deploy** — **Run on release creation** (default on), **Run on pull requests from
+    forks** (default off), **Skip direct branch pushes**.
   - **Manual actions** — **Restrict manual Promote/Rollback/cancel to site administrators**
     (default on; when unchecked repository writers/collaborators can also use manual actions).
 - **Hooks (same events as the CI plugin):**
@@ -66,13 +120,13 @@ GitBucket user can configure their own deployment script.
   failed run and its log stay unchanged, and the new run links back via `RETRY_OF_RUN_NUMBER`.
   Failed `manual` runs do not get a one-click retry — the run page links to the target page's
   Promote/Rollback flow so confirmation, artifact policy and the environment lock are re-applied.
-- **Manual actions:** on a target detail page (CD → target), each environment has a state card showing
-  current/previous artifact, source commit, health and observed time. An authorized user selects a
-  verified retained artifact from the candidate list (release label primary, compact digest/commit,
-  verification/build info) and clicks **Promote** or **Rollback**. The plugin validates policy,
-  locks the target+environment, creates a `pending` operation, queues a manual CD run of the same
-  configured script, and updates the operation when the run finishes. A second operation is
-  rejected while one is active. Active runs/operations can be canceled.
+- **Manual actions:** on a target detail page (CD → target), each environment has a state card
+  showing the current/previous artifact, source commit, health and observed time. An authorized
+  user selects a verified retained artifact from the candidate list (release label primary, compact
+  digest/commit, verification/build info) and clicks **Promote** or **Rollback**. The plugin
+  validates policy, locks the target+environment, creates a `pending` operation, queues a manual CD
+  run of the same configured script, and updates the operation when the run finishes. A second
+  operation is rejected while one is active. Active runs/operations can be canceled.
 - **CD view:** target/environment overview matrix using release labels first and compact IDs,
   ahead/behind against the integration ref, per-environment cards and candidate choices, compact
   artifact/verification history (evidence collapsed per artifact), and compact operation history
@@ -88,16 +142,15 @@ GitBucket user can configure their own deployment script.
   listener (`gitbucket-cd-release-listener` / `gitbucket-ci-release-listener`). CI plugin `1.13.5`
   registers `CIReleaseListener` (`CIReleaseTrigger`) and notifies CD's listener; CD's fallback
   controller also notifies CI's listener if CD happens to load first. Failures are logged and never
-  break release creation. Smoke-tested with both load orders (CI 1.13.5 + CD 0.4.1, and a higher
-  version CD test JAR loaded before CI): both CI's release build and CD's release run triggered each
-  time. Standalone installs of either plugin work through their own release controller.
+  break release creation. Both load orders are covered by smoke tests; standalone installs of
+  either plugin work through their own release controller.
 
 ## Settings → CD
 
 Per repository owners configure:
 
 1. **CD configuration** — enable, radio **CD script / CD file**, required status contexts and the
-   switches above (grouped in CD, When to deploy, and Manual actions panels).
+   switches above (grouped in **CD**, **When to deploy** and **Manual actions** panels).
 2. **Targets** — lightweight deployment status metadata and options for manual actions:
 
 | Target | Integration ref | Environments |
@@ -110,6 +163,8 @@ Per repository owners configure:
 Target keys and environment keys use lowercase letters, digits, hyphens and underscores. The
 single configured CD script decides what each target/environment means and reports the observed
 state back through the reporting API.
+
+![CD settings](docs/images/settings.png)
 
 ## Environment variables exposed to the CD script
 
@@ -168,19 +223,23 @@ elif [ "$CD_BRANCH" = "staging" ]; then
 fi
 ```
 
-## Deployment runs UI
+## CD UI
 
 - `/:owner/:repository/deployments` — **CD** overview matrix: release labels primary, compact
   artifact IDs/commits, reported states per environment, latest reported artifact, ahead/behind and
   target status.
-- `/:owner/:repository/deployments/:target` — target/environment cards with current/previous artifact,
-  observed commit, health/time, candidate artifact chooser and Promote/Rollback actions, compact
-  artifact/verification history with collapsed evidence, and compact operation history.
+- `/:owner/:repository/deployments/:target` — target/environment cards with current/previous
+  artifact, observed commit, health/time, candidate artifact chooser and Promote/Rollback actions,
+  compact artifact/verification history with collapsed evidence, and compact operation history.
 - `/:owner/:repository/deployments/runs` — Build-style run history with badges, trigger/action,
   branch/PR/release, commit, target/environment, actor, timing, logs/cancel/retry and `retry of #N`.
 - `/:owner/:repository/deployments/runs/:runNumber` — Build-style run summary with badge and dark
   deployment log, live polling while waiting/queued/running, cancel for active authorized users,
   Retry for failed automated runs, and a link to Promote/Rollback for failed manual runs.
+
+![Run detail and log](docs/images/run-log.png)
+
+![Target detail and manual actions](docs/images/target-detail.png)
 
 ## Data model
 
@@ -326,6 +385,47 @@ any) and releases the environment lock.
 - `GET .../targets/:target` — target metadata, environment states, artifacts with verification
   evidence and operations.
 
+### Helper script (`scripts/cd-report.sh`)
+
+The repository includes a small `curl`/`jq` helper for the reporting API. It needs `curl` and `jq`
+installed.
+
+Connection and target settings:
+
+- `CD_URL` — GitBucket base URL (default `http://localhost:8080`)
+- `CD_SERVICE_TOKEN` — repository-scoped CD service token, sent as `X-CD-Token`
+- or `CD_TOKEN` — GitBucket access token, sent as `Authorization: token ...`
+- or `CD_USER` / `CD_PASS` — basic authentication (default `root` / `root`)
+- `CD_REPO` — `owner/repository` (required)
+- `CD_TARGET` — target key (required)
+
+Commands:
+
+| Command | Required variables | Optional variables |
+|---------|--------------------|-------------------|
+| `artifact` | `ARTIFACT_ID`, `SOURCE_SHA` | `RELEASE_LABEL`, `BUILD_ID`, `BUILD_URL`, `AVAILABLE` |
+| `verification` | `ARTIFACT_ID`, `VERIFICATION_ID`, `STATUS`, `SOURCE_SHA` | `SUITE`, `SUMMARY`, `BUILD_ID`, `BUILD_URL`, `COMPLETED_AT` |
+| `state` | `ENVIRONMENT`, `STATUS` | `ARTIFACT_ID`, `OBSERVED_SHA`, `HEALTH_STATUS`, `PREVIOUS_ARTIFACT_ID`, `CHECKED_SHA`, `OBSERVED_AT`, `NOTE` |
+| `operation` | `OPERATION_ID`, `ENVIRONMENT`, `KIND`, `STATUS` | `REQUESTED_ARTIFACT_ID`, `PRIOR_ARTIFACT_ID`, `REASON`, `LOG_URL`, `REQUESTED_AT`, `STARTED_AT`, `FINISHED_AT` |
+| `show` | — | — (fetches the target detail JSON) |
+
+Example:
+
+```bash
+CD_REPO=root/smoke CD_TARGET=core-be \
+  ARTIFACT_ID=sha256:4dcec2dd SOURCE_SHA=$(git rev-parse HEAD) \
+  RELEASE_LABEL=v1.2.3 ./scripts/cd-report.sh artifact
+
+CD_REPO=root/smoke CD_TARGET=core-be ./scripts/cd-report.sh show
+```
+
+Inside a CD run the helper can use the injected token directly:
+
+```bash
+CD_URL="$CD_API_URL" CD_SERVICE_TOKEN="$CD_REPORT_TOKEN" \
+  CD_REPO="$CD_REPO_SLUG" CD_TARGET="$CD_TARGET" ./scripts/cd-report.sh show
+```
+
 ## Coexistence with the CI plugin
 
 | | CI plugin (1.13.5) | CD plugin (0.4.4) |
@@ -345,7 +445,7 @@ context; CD waits for `gitbucket-ci` success before executing its script. CI plu
 notifies CD about created releases through an optional ServletContext listener (`releaseCreated`);
 CD has a fallback release controller when installed alone. CD uses no compile-time dependency on CI.
 
-## Compatibility and build
+## Build and test
 
 Targets GitBucket **4.48.x** with Scala 2.13.18, sbt 1.12.15 and Java 17 (CI also tests Java 25).
 Native `git` must be installed in the GitBucket runtime (`git` on `PATH`; verified with git 2.34.1)
@@ -357,43 +457,28 @@ sbt assembly
 # -> target/scala-2.13/gitbucket-cd-plugin-0.4.4.jar
 ```
 
-For the CI fork with the release notification change:
-`gitbucket-ci-plugin` 1.13.5 (`target/scala-2.13/gitbucket-ci-plugin-1.13.5.jar`).
+Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip them with:
 
-Install by copying both JARs into `GITBUCKET_HOME/plugins/` and restarting GitBucket. Liquibase
-migrations run automatically on load. The unit/H2 suite is 70 tests (CI plugin fork: 47 tests, 1
-canceled). Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip with
-`sbt "testOnly * -- -l ExternalDBTest"`.
+```bash
+sbt "testOnly * -- -l ExternalDBTest"
+```
 
-Smoke-tested against GitBucket 4.48.0 with CI 1.13.5 + CD 0.4.4 (native `git 2.34.1` in the
-GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`):
-- **0.4.4 UI/config smoke (13 checks):** CD settings page shows radio **CD script / CD file** fields
-  (no executor dropdown), saves/renders the selected file field, and writes `CD` titles/tabs;
-  target page renders environment cards, current `v2.0.5` / previous `v2.0.4`, compact
-  `sha256:11111111…`/`sha256:22222222…` IDs without showing full IDs in visible text, candidate
-  chooser and collapsed evidence; CD overview shows release label/compact ID and `Current`; runs/run
-  pages use Build-style badges, dark log and CD breadcrumbs. Checkout/retry/temp-token/worker checks
-  continue to pass;
-- 0.4.3 uses `git clone --shared` alternates; in-pod Azure Files CIFS does not support `link()`, so
-  the `--local` hardlink error on run #9 (`Operation not supported`) is avoided; smoke confirms
-  shared clone/checkout exact SHA, clean workspace, retry flow, temp report-token API read `200`,
-  and both `gitbucket-cd-worker-*` threads alive;
-- 0.4.2 smoke: a transient script failure records run #1 as failure; **Retry** from the web action
-  creates run #2 with `Retry of run #1 requested by root`, same SHA, and successful
-  `gitbucket-cd`/log; run #1 stays unchanged and run #2 links back to #1;
-- retrying a successful run is rejected with the policy message; temp `CD_REPORT_TOKEN` API read
-  returns `200`; both `gitbucket-cd-worker-*` threads are alive after runs;
-- upgrade smoke from a 0.4.1 data directory applies `0.4.2.xml` and preserves existing run/log data.
-- `0.4.1` auth behavior remains: `X-CD-Token`-only requests reach the API (`200`); missing or
-  invalid tokens get JSON `401` (not GitBucket's empty `text/html` 401); Basic auth still works;
-  temporary `CD_REPORT_TOKEN` reports artifact/verification/state; service tokens still get `403`
-  on manual actions; with `allow_anonymous_access=true`, public anonymous reads work and anonymous
-  writes are rejected with JSON `401`.
-- Prior `0.4.0/0.4.1` smoke coverage remains: push waits for `gitbucket-ci` and posts
-  `gitbucket-cd` pending/success; failed `gitbucket-ci` marks the CD run failed with no script
-  execution; waiting run cancel works; release runs in both load orders with CI 1.13.5; PR open
-  triggers PR-context runs; manual Promote/Rollback creates an operation + run, receives
-  target/env/artifact vars, reports state via temp token, and releases its lock.
+GitHub Actions runs `sbt test` and `sbt assembly` on Java 17 and 25. See
+[docs/verification.md](docs/verification.md) for the unit/H2 suite, smoke tests and upgrade checks.
+
+## Release notes
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+- **0.4.4** — UI refresh: **CD** menu/settings label, Build-style radio **CD script / CD file**
+  settings layout, release labels primary with compact artifact/operation IDs, per-environment
+  cards and candidate chooser on target pages, and Build-style run history/log pages.
+- **0.4.3** — native workspace clone uses `git --shared` alternates instead of `--local` hardlinks,
+  so Azure Files CIFS (where `link()` is unsupported) works.
+- **0.4.2** — native git checkout, `OutOfMemoryError` logging/worker recovery and **Retry** for
+  failed automated runs.
+- **0.4.1** — allow CD API token authentication when `allow_anonymous_access=false`.
+- **0.4.0** — per-repository CD configuration, deployment runs and operation run links.
 
 ## Design boundaries
 

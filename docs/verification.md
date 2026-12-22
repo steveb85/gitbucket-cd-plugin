@@ -1,0 +1,76 @@
+# Verification
+
+This document records the automated and smoke-test coverage for `gitbucket-cd-plugin`. The README
+stays focused on installation and usage; details of individual verification runs live here.
+
+## Automated tests
+
+- Unit/H2 suite: **70 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled.
+- Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
+
+  ```bash
+  sbt "testOnly * -- -l ExternalDBTest"
+  ```
+
+- GitHub Actions (`.github/workflows/build.yml`) runs `sbt test` and `sbt assembly` on Java 17 and
+  Java 25, and uploads the resulting `target/scala-2.13/*.jar` artifacts.
+
+## Smoke tests
+
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.4**,
+native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.4
+
+- **UI/config smoke (13 checks):** the CD settings page shows radio **CD script / CD file** fields
+  (no executor dropdown), saves/renders the selected file field, and writes **CD** titles/tabs.
+- Target page renders environment cards (current `v2.0.5` / previous `v2.0.4`), compact
+  `sha256:11111111…` / `sha256:22222222…` IDs without showing full IDs in visible text, candidate
+  chooser and collapsed evidence.
+- CD overview shows release label/compact ID and `Current`; run/run log pages use Build-style
+  badges, dark log and CD breadcrumbs.
+- Checkout, retry, temporary-token and worker checks continue to pass.
+
+### 0.4.3
+
+- Native checkout uses `git clone --shared` alternates; in-pod Azure Files CIFS does not support
+  `link()`, avoiding the `--local` hardlink error previously seen on run #9 (`Operation not
+  supported`).
+- Local smoke confirms shared clone/checkout of the exact SHA, a clean workspace, the retry flow,
+  a temporary report-token API read returning `200`, and both `gitbucket-cd-worker-*` threads alive.
+
+### 0.4.2
+
+- A transient script failure records run #1 as failure. **Retry** from the web action creates run #2
+  with `Retry of run #1 requested by root`, the same SHA, and a successful `gitbucket-cd` status/log.
+  Run #1 stays unchanged and run #2 links back to #1.
+- Retrying a successful run is rejected with the policy message.
+- Temporary `CD_REPORT_TOKEN` API read returns `200`; both `gitbucket-cd-worker-*` threads are alive
+  after runs.
+- Upgrade smoke from a 0.4.1 data directory applies `0.4.2.xml` and preserves existing run/log data.
+
+### 0.4.1 authentication
+
+- `X-CD-Token`-only requests reach the API (`200`); missing or invalid tokens get JSON `401` (not
+  GitBucket's empty `text/html` 401); Basic auth still works.
+- A temporary `CD_REPORT_TOKEN` reports artifact/verification/state.
+- Service tokens still get `403` on manual actions.
+- With `allow_anonymous_access=true`, public anonymous reads work and anonymous writes are rejected
+  with JSON `401`.
+
+### 0.4.0 / 0.4.1 functional coverage
+
+- Push waits for `gitbucket-ci` and posts `gitbucket-cd` pending/success.
+- A failed `gitbucket-ci` marks the CD run failed with no script execution.
+- A waiting run can be canceled.
+- Release runs work in both plugin load orders with CI 1.13.5.
+- PR open triggers PR-context runs.
+- Manual Promote/Rollback creates an operation and run, receives target/environment/artifact
+  variables, reports state via the temporary token, and releases the environment lock.
+
+### Release listener load orders
+
+Smoke-tested with both load orders (CI 1.13.5 + CD 0.4.1, and a higher-version CD test JAR loaded
+before CI): both CI's release build and CD's release run triggered each time. Failures are logged
+and never break release creation. Standalone installs of either plugin work through their own
+release controller.

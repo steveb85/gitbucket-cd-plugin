@@ -1,0 +1,102 @@
+# Changelog
+
+All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
+version and `build.sbt`.
+
+## [0.4.4] - 2026-12-21
+
+### Changed
+
+- Refreshed the CD UI to match the CI plugin's Build pages:
+  - **CD** repository menu and settings tab labels, Build-style radio **CD script / CD file** fields
+    with grouped **CD**, **When to deploy** and **Manual actions** panels.
+  - Release labels shown first with compact artifact/operation IDs; full IDs remain in
+    tooltips/details.
+  - Target pages use per-environment state cards, a verified candidate artifact chooser and
+    collapsed verification evidence.
+  - CD overview uses release labels/compact IDs and current status; run history and run log pages
+    use Build-style badges, breadcrumbs and a dark log panel.
+- No database migration (version-only plugin update).
+
+## [0.4.3] - 2026-12-21
+
+### Changed
+
+- Native workspace checkout now uses `git clone --shared --no-checkout` with alternates
+  (`.git/objects/info/alternates`) instead of `--local` hardlinks. This works on Azure Files CIFS,
+  where `link()` is unsupported, and still avoids copying large packs on every run.
+
+## [0.4.2] - 2026-12-21
+
+### Added
+
+- Native git workspace checkout (`git clone --local --no-checkout` followed by detached checkout)
+  so large repository packs are read by the native git process instead of filling GitBucket's JVM
+  heap. Checkout has a 5 minute timeout and honors cancellation. Replaced by `--shared` alternates
+  in 0.4.3 for CIFS compatibility.
+- **Retry** action for failed automated runs (`push`, `pull_request`, `pull_request_merged`,
+  `release`). Retry creates a new run for the same SHA and trigger/PR/release context using the
+  current CD configuration and normal status gating; the failed run and log remain unchanged and
+  the new run links back via `RETRY_OF_RUN_NUMBER`.
+- `OutOfMemoryError` handling in the runner: OOM is recorded in the run log, the run completes as
+  failed, and commit-status/operation cleanup is still applied. Unexpected worker termination now
+  starts a replacement worker (`gitbucket-cd-worker-N`) so the two-worker pool stays available.
+
+### Database
+
+- Added migration `update/gitbucket-cd_0.4.2.xml`, adding nullable
+  `CD_RUN_DETAIL.RETRY_OF_RUN_NUMBER`.
+
+## [0.4.1] - 2026-12-21
+
+### Fixed
+
+- CD API token authentication now works when GitBucket's `allow_anonymous_access=false`. `/api/cd/v1`
+  is declared in `Plugin.anonymousAccessiblePaths` so token-bearing requests reach `CDApiController`,
+  which enforces its own authentication: invalid/revoked tokens receive JSON `401`, anonymous
+  requests without a token are rejected with JSON `401` while anonymous access is disabled, and
+  service tokens still receive `403` on manual actions. Anonymous reads of public repositories keep
+  working when `allow_anonymous_access=true`.
+
+## [0.4.0] - 2026-12-21
+
+### Added
+
+- Per-repository CD configuration (executor script/file, required status contexts, run on releases,
+  fork PRs, skip branch pushes, manual-action restriction).
+- Deployment runs and the bounded worker pool (`CDRunManager`) with run gate polling of required
+  commit status contexts, run logs/statuses, cancellation and `gitbucket-cd` commit statuses.
+- Operation-to-run links for manual Promote/Rollback actions and targets/environments.
+
+### Database
+
+- Added migration `update/gitbucket-cd_0.4.0.xml` (CD config, runs and operation run link; drops
+  old adapter/claim columns).
+
+## [0.3.0] - 2026-12-21
+
+### Added
+
+- Repository-scoped CD service tokens (hashed metadata, scopes, creation/revocation UI).
+- Environment locks and operation cancellation for manual actions.
+
+### Database
+
+- Added migration `update/gitbucket-cd_0.3.0.xml` (service tokens and environment locks).
+
+## [0.2.0] - 2026-12-21
+
+### Changed
+
+- Version checkpoint; no schema migration.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+
+- Initial target, artifact, verification, environment-state and operation data model and reporting
+  API scaffolding.
+
+### Database
+
+- Added migration `update/gitbucket-cd_0.1.0.xml`.
