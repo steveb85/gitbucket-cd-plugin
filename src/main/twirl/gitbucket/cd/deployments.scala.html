@@ -3,7 +3,7 @@
   isOwner: Boolean,
   canManualActions: Boolean)(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
-@gitbucket.core.html.main(s"Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
+@gitbucket.core.html.main(s"CD - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     <div class="head" style="height: 24px;">
       <div class="pull-right">
@@ -16,13 +16,14 @@
           </a>
         }
       </div>
-      Deployments
+      CD / Overview
     </div>
     <p class="muted">
       Read-only deployment overview. A successful build or a verified artifact is not a deployment:
-      each environment shows only reported state, and <span class="label label-default">Unknown</span> when nothing
-      has been reported. Ahead/behind compares the deployed commit with the integration ref using the repository
-      commit graph, not an affected-application count.
+      each environment shows only state reported by the CD script, and <span class="label label-default">Unknown</span>
+      when nothing has been reported. <strong>Latest reported artifact</strong> is the newest artifact registered
+      for the target, not necessarily what is deployed. Ahead/behind compares the deployed commit with the
+      integration ref using the repository commit graph.
     </p>
     @if(overview.rows.isEmpty){
       <div class="alert alert-info">
@@ -37,9 +38,9 @@
           <tr>
             <th style="min-width: 180px;">Target</th>
             @for(environment <- overview.environments){
-              <th>@environment</th>
+              <th style="min-width: 170px;">@environment</th>
             }
-            <th>Latest artifact</th>
+            <th style="min-width: 180px;">Latest reported artifact</th>
             <th>vs integration</th>
             <th>Status</th>
           </tr>
@@ -58,20 +59,34 @@
                     <span class="muted">&mdash;</span>
                   } else {
                     <span class="label @cell.statusClass">@cell.statusLabel</span>
-                    @for(label <- cell.artifactLabel){
-                      <div><strong>@label</strong></div>
-                    }
-                    @for(sha <- cell.shortSha){
-                      <div class="monospace muted">@sha</div>
-                    }
-                    @for(date <- cell.observedAt){
-                      <div class="muted">@datetimeAgo(date)</div>
-                    }
-                    @for(health <- cell.healthLabel){
-                      <div class="muted">health: @health</div>
-                    }
-                    @if(!cell.isKnown){
-                      <div class="muted">no state reported</div>
+                    @if(cell.isKnown){
+                      @for(label <- cell.artifactLabel){
+                        <div style="margin-top: 4px;"><strong>@label</strong></div>
+                      }
+                      @for(id <- cell.compactArtifactId){
+                        <div class="monospace muted" title="@cell.artifactId.getOrElse(id)">@id</div>
+                      }
+                      @for(shortSha <- cell.shortSha){
+                        <div class="muted">
+                          commit
+                          @cell.observedSha match {
+                            case Some(sha) => {
+                              <a href="@url(repository)/commit/@sha" class="monospace" title="@sha">@shortSha</a>
+                            }
+                            case None => {
+                              <span class="monospace">@shortSha</span>
+                            }
+                          }
+                        </div>
+                      }
+                      @for(date <- cell.observedAt){
+                        <div class="muted" title="@datetime(date)">@datetimeAgo(date)</div>
+                      }
+                      @for(health <- cell.healthLabel){
+                        <div class="muted">health: @health</div>
+                      }
+                    } else {
+                      <div class="muted" style="margin-top: 4px;">no state reported</div>
                     }
                   }
                 </td>
@@ -83,7 +98,8 @@
                       <strong>@artifact.label</strong>
                       <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
                     </div>
-                    <div class="monospace muted">@artifact.shortSha</div>
+                    <div class="monospace muted" title="@artifact.artifactId">@artifact.compactId</div>
+                    <div class="muted">commit @artifact.shortSha</div>
                     @if(!artifact.available){
                       <div><span class="label label-default">Not retained</span></div>
                     }

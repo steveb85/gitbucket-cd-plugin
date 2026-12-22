@@ -7,98 +7,130 @@
   info: Option[Any],
   error: Option[Any])(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
-@gitbucket.core.html.main(s"Deployments - Settings - ${repository.owner}/${repository.name}", Some(repository)) {
+@gitbucket.core.html.main(s"CD settings - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("settings", repository) {
     @gitbucket.core.settings.html.menu("deployments", repository) {
       @gitbucket.core.helper.html.information(info)
       @gitbucket.core.helper.html.error(error)
 
-      <div class="panel panel-default">
-        <div class="panel-heading strong">CD configuration</div>
-        <div class="panel-body">
-          <p class="muted">
-            Defines the single deployment script/file for this repository, similar to the Build configuration of
-            the CI plugin. The same script handles every hook and manual action by branching on the exposed
-            <code>CD_*</code> environment variables (trigger, branch, PR, release, action, target, environment,
-            artifact, commit and so on).
-          </p>
-          <form action="@url(repository)/settings/deployments/config" method="POST" autocomplete="off">
-            <fieldset class="form-group">
-              <label class="checkbox">
-                <input type="checkbox" name="enableCD" value="true"@if(config.isDefined){ checked}/>
-                Enable CD for this repository
-              </label>
-              <div class="normal muted">
-                When enabled, the hooks below queue deployment runs and manual Promote/Rollback actions are available
-                from the Deployments tab.
-              </div>
-            </fieldset>
-            <fieldset class="form-group">
-              <label for="executorType">What it runs</label>
-              <select id="executorType" name="executorType" class="form-control">
-                <option value="file"@if(config.forall(_.executorType == "file")){ selected}>Single file in repository</option>
-                <option value="script"@if(config.exists(_.executorType == "script")){ selected}>Inline script</option>
-              </select>
-            </fieldset>
-            <fieldset class="form-group">
-              <label for="executorValue">Script or repository file path</label>
-              <textarea id="executorValue" name="executorValue" class="form-control" style="height: 160px;" placeholder="scripts/ci/deploy.sh or an inline shell script">@config.map(_.executorValue).getOrElse("")</textarea>
-              <span class="normal muted">File paths are relative to the repository and checked out from the target's integration ref (or the triggering commit).</span>
-            </fieldset>
-            <fieldset class="form-group">
-              <label for="requiredContexts">Required status checks</label>
-              <input type="text" id="requiredContexts" name="requiredContexts" class="form-control" value="@config.map(_.requiredContexts).getOrElse("gitbucket-ci")"/>
-              <span class="normal muted">
-                Comma-separated GitBucket commit status contexts. Hook-triggered runs wait until all are successful before
-                executing the script; a failed context fails the run without executing it. Leave empty to run immediately.
-                Do not include <code>gitbucket-cd</code>.
-              </span>
-            </fieldset>
-            <fieldset class="form-group">
-              <label class="checkbox">
-                <input type="checkbox" name="runOnReleases" value="true"@if(config.map(_.runOnReleases).getOrElse(true)){ checked}/>
-                Run on release creation
-              </label>
-              <div class="normal muted">Creating a release queues a deployment run for the tagged commit with <code>CD_RELEASE_TAG</code>.</div>
-            </fieldset>
-            <fieldset class="form-group">
-              <label class="checkbox">
-                <input type="checkbox" name="runForkPullRequests" value="true"@if(config.exists(_.runForkPullRequests)){ checked}/>
-                Run on pull requests from forks
-              </label>
-              <div class="normal muted">Disabled by default so untrusted fork code does not receive deployment runner credentials.</div>
-            </fieldset>
-            <fieldset class="form-group">
-              <label class="checkbox">
-                <input type="checkbox" name="skipBranchPushes" value="true"@if(config.exists(_.skipBranchPushes)){ checked}/>
-                Skip direct branch pushes
-              </label>
-              <div class="normal muted">
-                Direct pushes to unprotected branches do not queue a run (protected branches still run; pushes to an
-                open PR branch run once in PR context; merged PRs still run).
-              </div>
-            </fieldset>
-            <fieldset class="form-group">
-              <label class="checkbox">
-                <input type="checkbox" name="restrictManualToAdmins" value="true"@if(config.map(_.restrictManualToAdmins).getOrElse(true)){ checked}/>
-                Restrict manual Promote/Rollback/cancel to site administrators
-              </label>
-              <div class="normal muted">
-                When unchecked, repository writers/collaborators can also request manual deployment actions.
-              </div>
-            </fieldset>
-            <div class="align-right">
-              <input type="submit" class="btn btn-success" value="Save CD configuration"/>
+      <form action="@url(repository)/settings/deployments/config" method="POST" autocomplete="off">
+        <div id="cdSettings">
+          <div class="panel panel-default">
+            <div class="panel-heading strong">CD</div>
+            <div class="panel-body">
+              <p class="muted">
+                Defines the single deployment script/file for this repository, like the Build configuration of the
+                CI plugin. The same script handles every hook and manual action by branching on the exposed
+                <code>CD_*</code> environment variables (trigger, branch, PR, release, action, target, environment,
+                artifact, commit and so on).
+              </p>
+              <fieldset class="form-group">
+                <label class="checkbox" for="enableCD">
+                  <input type="checkbox" id="enableCD" name="enableCD" value="true"@if(config.isDefined){ checked}/>
+                  Enable CD
+                </label>
+                <div class="normal muted">
+                  When enabled, the hooks below queue deployment runs and manual Promote/Rollback actions are available
+                  from the CD tab.
+                </div>
+              </fieldset>
+              <fieldset class="form-group">
+                <label>
+                  <input type="radio" name="executorType" value="script"@if(config.forall(_.executorType == "script")){ checked}/>
+                  CD script
+                  <span class="normal muted">(Put arbitrary shell commands to deploy this project)</span>
+                </label>
+                <textarea id="cdScript" name="executorScript" class="form-control" style="height: 140px;" placeholder="Inline shell script">@config.filter(_.executorType == "script").map(_.executorValue).getOrElse("")</textarea>
+                <label>
+                  <input type="radio" name="executorType" value="file"@if(config.exists(_.executorType == "file")){ checked}/>
+                  CD file
+                  <span class="normal muted">(Specify a script file in your repository to deploy this project)</span>
+                </label>
+                <input id="cdFile" name="executorFile" class="form-control" placeholder="scripts/ci/deploy.sh" value="@config.filter(_.executorType == "file").map(_.executorValue).getOrElse("")"/>
+                <span class="normal muted">
+                  File paths are relative to the repository and checked out from the target's integration ref
+                  (or the triggering commit).
+                </span>
+              </fieldset>
+              <fieldset class="form-group">
+                <label for="requiredContexts">Required status checks</label>
+                <input type="text" id="requiredContexts" name="requiredContexts" class="form-control" value="@config.map(_.requiredContexts).getOrElse("gitbucket-ci")"/>
+                <span class="normal muted">
+                  Comma-separated GitBucket commit status contexts. Hook-triggered runs wait until all are successful before
+                  executing the script; a failed context fails the run without executing it. Leave empty to run immediately.
+                  Do not include <code>gitbucket-cd</code>.
+                </span>
+              </fieldset>
             </div>
-          </form>
+          </div>
+
+          <div class="panel panel-default">
+            <div class="panel-heading strong">When to deploy</div>
+            <div class="panel-body">
+              <p class="normal muted">
+                These switches control which events queue a deployment run for this repository. Direct branch pushes and
+                pull requests from this repository deploy by default when CD is enabled; releases and fork pull requests
+                use the options below.
+              </p>
+              <fieldset class="form-group">
+                <label class="checkbox" for="runOnReleases">
+                  <input type="checkbox" id="runOnReleases" name="runOnReleases" value="true"@if(config.map(_.runOnReleases).getOrElse(true)){ checked}/>
+                  Run on release creation
+                  <div class="normal muted">
+                    Creating a release queues a deployment run for the tagged commit with <code>CD_RELEASE_TAG</code> and
+                    <code>CD_RELEASE_NAME</code>.
+                  </div>
+                </label>
+              </fieldset>
+              <fieldset class="form-group">
+                <label class="checkbox" for="runForkPullRequests">
+                  <input type="checkbox" id="runForkPullRequests" name="runForkPullRequests" value="true"@if(config.exists(_.runForkPullRequests)){ checked}/>
+                  Run on pull requests from forks
+                  <div class="normal muted">Disabled by default so untrusted fork code does not receive deployment runner credentials.</div>
+                </label>
+              </fieldset>
+              <fieldset class="form-group">
+                <label class="checkbox" for="skipBranchPushes">
+                  <input type="checkbox" id="skipBranchPushes" name="skipBranchPushes" value="true"@if(config.exists(_.skipBranchPushes)){ checked}/>
+                  Skip direct branch pushes
+                  <div class="normal muted">
+                    Direct pushes to unprotected branches do not queue a run (protected branches still run; pushes to an
+                    open PR branch run once in PR context; merged PRs still run).
+                  </div>
+                </label>
+              </fieldset>
+            </div>
+          </div>
+
+          <div class="panel panel-default">
+            <div class="panel-heading strong">Manual actions</div>
+            <div class="panel-body">
+              <p class="normal muted">
+                Manual Promote/Rollback actions select a verified, retained artifact and confirm the currently observed
+                environment artifact before queuing a run of the configured CD script.
+              </p>
+              <fieldset class="form-group">
+                <label class="checkbox" for="restrictManualToAdmins">
+                  <input type="checkbox" id="restrictManualToAdmins" name="restrictManualToAdmins" value="true"@if(config.map(_.restrictManualToAdmins).getOrElse(true)){ checked}/>
+                  Restrict manual Promote/Rollback/cancel to site administrators
+                  <div class="normal muted">
+                    When unchecked, repository writers/collaborators can also request manual deployment actions.
+                  </div>
+                </label>
+              </fieldset>
+            </div>
+          </div>
         </div>
-      </div>
+        <div class="align-right" style="margin-top: 20px;">
+          <input type="submit" class="btn btn-success" value="Save CD configuration"/>
+        </div>
+      </form>
 
       <div class="panel panel-default">
         <div class="panel-heading strong">Deployable targets</div>
         <div class="panel-body">
           <p class="muted">
-            Targets and environments are deployment status metadata shown in the Deployments view and used as
+            Targets and environments are deployment status metadata shown in the CD overview and used as
             options for manual Promote/Rollback. The configured CD script decides what each target/environment means.
             Keys use lowercase letters, digits, hyphens and underscores.
           </p>
@@ -184,3 +216,26 @@
     }
   }
 }
+<script>
+$(function(){
+  $('#enableCD').change(updateCDStatus);
+  $('input[name=executorType]').change(updateCDStatus);
+  updateCDStatus();
+});
+
+function updateCDStatus(){
+  var enabled = $('#enableCD').prop('checked');
+  $('#cdSettings input, #cdSettings textarea').prop('disabled', !enabled);
+  $('#enableCD').prop('disabled', false);
+  if(enabled){
+    // Only the field for the selected executor type is editable.
+    $('textarea[name=executorScript], input[name=executorFile]').prop('disabled', true);
+    var executorType = $('input[name=executorType]:checked').val();
+    if(executorType == 'script'){
+      $('textarea[name=executorScript]').prop('disabled', false);
+    } else if(executorType == 'file'){
+      $('input[name=executorFile]').prop('disabled', false);
+    }
+  }
+}
+</script>

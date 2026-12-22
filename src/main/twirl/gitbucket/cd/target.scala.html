@@ -6,238 +6,240 @@
   info: Option[Any],
   error: Option[Any])(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
-@gitbucket.core.html.main(s"${detail.target.displayName} - Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
+@import io.github.gitbucket.cd.view.CDViews
+@gitbucket.core.html.main(s"${detail.target.displayName} - CD - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     @gitbucket.core.helper.html.information(info)
     @gitbucket.core.helper.html.error(error)
     <div class="head" style="height: 24px;">
       <div class="pull-right">
+        <a href="@url(repository)/deployments" class="btn btn-sm btn-default">CD overview</a>
         @if(isOwner){
           <a href="@url(repository)/settings/deployments?edit=@detail.target.targetKey" class="btn btn-sm btn-default">
             <i class="octicon octicon-gear"></i> Edit target
           </a>
         }
       </div>
-      <a href="@url(repository)/deployments">Deployments</a> / @detail.target.displayName
+      <a href="@url(repository)/deployments">CD</a> / @detail.target.displayName
     </div>
 
     <div class="panel panel-default">
       <div class="panel-body">
         <div class="row">
-          <div class="col-md-6">
-            <dl class="dl-horizontal" style="margin-bottom: 0;">
-              <dt>Target key</dt>
-              <dd><code>@detail.target.targetKey</code></dd>
-              <dt>Integration ref</dt>
-              <dd><code>@detail.target.integrationRef</code></dd>
-            </dl>
+          <div class="col-md-7">
+            <h4 style="margin-top: 0; margin-bottom: 6px;">
+              @detail.target.displayName
+              <span class="muted" style="font-size: 14px;"><code>@detail.target.targetKey</code></span>
+            </h4>
+            <div class="muted">Integration ref: <code>@detail.target.integrationRef</code></div>
+            @for(description <- detail.target.description.map(_.trim).filter(_.nonEmpty)){
+              <div class="muted" style="margin-top: 4px;">@description</div>
+            }
           </div>
-          <div class="col-md-6">
-            <dl class="dl-horizontal" style="margin-bottom: 0;">
-              <dt>Environments</dt>
-              <dd>@detail.environments.map(_.environment).mkString(", ")</dd>
-              <dt>Description</dt>
-              <dd>@detail.target.description.getOrElse("—")</dd>
-            </dl>
+          <div class="col-md-5 text-right muted">
+            @detail.environments.size environment(s):
+            @for(env <- detail.environments){
+              <span class="label label-default">@env.environment</span>
+            }
           </div>
         </div>
       </div>
     </div>
 
     <p class="muted">
-      Actions queue an operation and run the configured script/file through the GitBucket CI runner; the plugin
-      itself never runs commands. Only site administrators can request or cancel operations.
+      A verified artifact is not a deployment: each environment below shows only state reported by the configured
+      CD script. Promote/Rollback queues a manual run of that script; the plugin never runs deployment commands itself.
     </p>
 
-    <div class="head">Environment state</div>
+    @if(canManualActions && !cdConfigured){
+      <div class="alert alert-info">CD is not configured for this repository. Configure the deployment script in Settings → CD before requesting manual actions.</div>
+    }
+
+    <div class="head">Environments</div>
     @if(detail.environments.isEmpty){
       <p class="muted">No environments are configured for this target.</p>
     } else {
-      <table class="table table-hover">
-        <thead>
-          <tr>
-            <th>Environment</th>
-            <th>Status</th>
-            <th>Deployed artifact</th>
-            <th>Observed SHA</th>
-            <th>Observed</th>
-            <th>Health</th>
-            <th>Previous artifact</th>
-            <th>Checked SHA</th>
-            <th>vs integration</th>
-          </tr>
-        </thead>
-        <tbody>
-          @for(env <- detail.environments){
-            <tr>
-              <td><strong>@env.environment</strong></td>
-              <td><span class="label @env.statusClass">@env.statusLabel</span></td>
-              <td>
-                @env.artifactLabel match {
-                  case Some(label) => {
-                    <strong>@label</strong>
-                    @if(env.artifactId.exists(_ != label)){
-                      <div class="muted"><code>@env.artifactId.get</code></div>
-                    }
-                  }
-                  case None => {
-                    <span class="muted">Unknown</span>
-                  }
-                }
-              </td>
-              <td>
-                @env.observedSha match {
-                  case Some(sha) => {
-                    <a href="@url(repository)/commit/@sha" class="monospace">@env.shortSha.getOrElse(sha)</a>
-                  }
-                  case None => {
-                    <span class="muted">Unknown</span>
-                  }
-                }
-              </td>
-              <td>
-                @env.observedAt match {
-                  case Some(date) => {
-                    <span title="@datetime(date)">@datetimeAgo(date)</span>
-                  }
-                  case None => {
-                    <span class="muted">Unknown</span>
-                  }
-                }
-              </td>
-              <td>
-                @env.healthLabel match {
-                  case Some(health) => {
-                    @health
-                  }
-                  case None => {
-                    <span class="muted">Unknown</span>
-                  }
-                }
-              </td>
-              <td>
-                @env.previousArtifactId match {
-                  case Some(id) => {
-                    <code>@id</code>
-                  }
-                  case None => {
-                    <span class="muted">&mdash;</span>
-                  }
-                }
-              </td>
-              <td>
-                @env.checkedSha match {
-                  case Some(sha) => {
-                    <span class="monospace" title="@sha">@sha.take(7)</span>
-                  }
-                  case None => {
-                    <span class="muted">&mdash;</span>
-                  }
-                }
-              </td>
-              <td class="muted">@env.comparisonLabel</td>
-            </tr>
-            @for(note <- env.note){
-              <tr>
-                <td></td>
-                <td colspan="8" class="muted">@note</td>
-              </tr>
-            }
-          }
-        </tbody>
-      </table>
-    }
-
-    @if(canManualActions){
-      <div class="head">Administrator actions</div>
-      @if(!cdConfigured){
-        <div class="alert alert-info">CD is not configured for this repository. Configure the deployment script in Settings → Deployments before requesting manual actions.</div>
-      } else {
-        <p class="muted">
-          Select a verified, retained artifact and confirm the environment is still at the observed current artifact.
-          Manual actions run the repository's configured CD script through the runner; a second request is rejected while
-          an operation is active in the environment.
-        </p>
-        @if(detail.environments.isEmpty){
-          <p class="muted">No environments are configured for this target.</p>
-        }
+      <div class="row">
         @for(env <- detail.environments){
-          @defining(detail.artifacts.filter(_.eligibleForAction)){ eligible =>
+          <div class="col-md-6">
             <div class="panel panel-default">
               <div class="panel-heading">
                 <strong>@env.environment</strong>
-                <span class="muted">
-                  currently observed:
-                  @if(env.artifactLabel.isDefined){ @env.artifactLabel.get } else { Unknown }
-                </span>
+                <span class="pull-right"><span class="label @env.statusClass">@env.statusLabel</span></span>
               </div>
               <div class="panel-body">
-                @if(eligible.isEmpty){
-                  <p class="muted">No verified, retained artifacts are available for action.</p>
+                @if(!env.isKnown){
+                  <p class="muted" style="margin-bottom: 8px;">No deployment state has been reported for this environment yet.</p>
                 } else {
-                  <form method="post" action="@url(repository)/deployments/@detail.target.targetKey/actions" class="form-inline" onsubmit="return confirm('Queue this deployment action for @env.environment?');">
-                    <input type="hidden" name="environment" value="@env.environment"/>
-                    <input type="hidden" name="expectedArtifactId" value="@env.artifactId.getOrElse("")"/>
-                    <input type="hidden" name="operationId" value="@java.util.UUID.randomUUID().toString"/>
-                    <input type="hidden" name="confirmed" value="true"/>
-                    <select name="artifact" class="form-control">
-                      @for(artifact <- eligible){
-                        <option value="@artifact.artifactId">@artifact.releaseLabel.getOrElse(artifact.artifactId) (@artifact.shortSha)</option>
+                  <dl class="dl-horizontal" style="margin-bottom: 0;">
+                    <dt>Current artifact</dt>
+                    <dd>
+                      @env.artifactLabel match {
+                        case Some(label) => {
+                          <strong>@label</strong>
+                          @for(compact <- env.compactArtifactId){
+                            <div class="monospace muted" title="@env.artifactId.getOrElse(compact)">@compact</div>
+                          }
+                        }
+                        case None => {
+                          <span class="muted">Unknown</span>
+                        }
                       }
-                    </select>
-                    <input type="text" name="reason" class="form-control" placeholder="Reason (optional)"/>
-                    <button type="submit" name="kind" value="promote" class="btn btn-primary">Promote</button>
-                    <button type="submit" name="kind" value="rollback" class="btn btn-warning">Rollback</button>
-                  </form>
-                  <div class="muted" style="margin-top: 4px;">
-                    Confirmation is bound to the currently observed artifact:
-                    @if(env.artifactId.isDefined){ <code>@env.artifactId.get</code> } else { <span class="muted">none</span> }
-                  </div>
+                    </dd>
+                    <dt>Observed commit</dt>
+                    <dd>
+                      @env.shortSha match {
+                        case Some(shortSha) => {
+                          @env.observedSha match {
+                            case Some(sha) => {
+                              <a href="@url(repository)/commit/@sha" class="monospace" title="@sha">@shortSha</a>
+                            }
+                            case None => {
+                              <span class="monospace">@shortSha</span>
+                            }
+                          }
+                          @for(checked <- env.checkedSha){
+                            <div class="muted">checked <span class="monospace" title="@checked">@checked.take(7)</span></div>
+                          }
+                        }
+                        case None => {
+                          <span class="muted">Unknown</span>
+                        }
+                      }
+                    </dd>
+                    <dt>Health</dt>
+                    <dd>@env.healthLabel.getOrElse("Unknown")</dd>
+                    <dt>Observed</dt>
+                    <dd>
+                      @env.observedAt match {
+                        case Some(date) => {
+                          <span title="@datetime(date)">@datetimeAgo(date)</span>
+                        }
+                        case None => {
+                          <span class="muted">Unknown</span>
+                        }
+                      }
+                    </dd>
+                    <dt>Previous</dt>
+                    <dd>
+                      @env.previousArtifactLabel match {
+                        case Some(label) => {
+                          <span>@label</span>
+                          @for(compact <- env.previousArtifactCompactId){
+                            <span class="monospace muted" title="@env.previousArtifactId.getOrElse(compact)">@compact</span>
+                          }
+                        }
+                        case None => {
+                          <span class="muted">&mdash;</span>
+                        }
+                      }
+                    </dd>
+                    <dt>vs integration</dt>
+                    <dd class="muted">@env.comparisonLabel</dd>
+                  </dl>
+                  @for(note <- env.note){
+                    <div class="muted" style="margin-top: 6px;">@note</div>
+                  }
+                }
+
+                @if(canManualActions && cdConfigured){
+                  <hr style="margin: 12px 0;"/>
+                  @defining(detail.artifacts.filter(_.eligibleForAction)){ eligible =>
+                    <div class="strong" style="margin-bottom: 4px;">Change this environment</div>
+                    <div class="muted" style="margin-bottom: 8px;">
+                      Currently observed:
+                      @if(env.artifactLabel.isDefined){
+                        <strong>@env.artifactLabel.get</strong>
+                      } else {
+                        <span class="muted">none / unknown</span>
+                      }
+                      @if(env.isKnown && env.artifactId.isEmpty){
+                        <span class="muted">(no artifact recorded)</span>
+                      }
+                    </div>
+                    @if(eligible.isEmpty){
+                      <p class="muted" style="margin-bottom: 0;">No verified, retained artifacts are available for action.</p>
+                    } else {
+                      <form method="post" action="@url(repository)/deployments/@detail.target.targetKey/actions" onsubmit="return confirm('Queue this deployment action for @env.environment?');">
+                        <input type="hidden" name="environment" value="@env.environment"/>
+                        <input type="hidden" name="expectedArtifactId" value="@env.artifactId.getOrElse("")"/>
+                        <input type="hidden" name="operationId" value="@java.util.UUID.randomUUID().toString"/>
+                        <input type="hidden" name="confirmed" value="true"/>
+                        <div style="max-height: 220px; overflow-y: auto; border: 1px solid #ddd; border-radius: 3px; padding: 6px 10px; margin-bottom: 8px; background-color: #fafafa;">
+                          @for((artifact, index) <- eligible.zipWithIndex){
+                            <label style="display: block; font-weight: normal; margin-bottom: 6px; cursor: pointer;">
+                              <input type="radio" name="artifact" value="@artifact.artifactId"@if(index == 0){ checked}/>
+                              <strong>@artifact.label</strong>
+                              <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
+                              @if(artifact.deployedIn.contains(env.environment)){
+                                <span class="label label-info">Reported here</span>
+                              }
+                              <div class="muted monospace" style="margin-left: 20px;" title="@artifact.artifactId">@artifact.compactId · commit @artifact.shortSha</div>
+                              <div class="muted" style="margin-left: 20px;">
+                                @if(artifact.verifications.nonEmpty){
+                                  @artifact.verifications.size verification record(s)
+                                } else {
+                                  no evidence rows
+                                }
+                                @if(artifact.buildId.isDefined){
+                                  · build @artifact.buildId.get
+                                }
+                              </div>
+                            </label>
+                          }
+                        </div>
+                        <input type="text" name="reason" class="form-control" placeholder="Reason (optional)" style="margin-bottom: 8px;"/>
+                        <button type="submit" name="kind" value="promote" class="btn btn-sm btn-primary">Promote</button>
+                        <button type="submit" name="kind" value="rollback" class="btn btn-sm btn-warning">Rollback</button>
+                      </form>
+                      <div class="muted" style="margin-top: 6px;">
+                        Promote moves to the selected verified artifact; Rollback restores an older verified artifact.
+                        Confirmation is bound to the currently observed artifact:
+                        @if(env.artifactId.isDefined){
+                          <code title="@env.artifactId.get">@env.compactArtifactId.getOrElse(env.artifactId.get)</code>
+                        } else {
+                          <span class="muted">none</span>
+                        }.
+                      </div>
+                    }
+                  }
                 }
               </div>
             </div>
-          }
+          </div>
         }
-      }
+      </div>
     }
 
-    <div class="head">Artifacts and versions</div>
+    <div class="head" id="artifacts">Artifacts and versions</div>
+    <p class="muted">
+      Only verified, retained artifacts can be selected for manual actions. Release labels are shown first;
+      compact digests and full IDs are available in tooltips/details.
+    </p>
     @if(detail.artifacts.isEmpty){
       <p class="muted">No artifacts have been reported for this target.</p>
     } else {
       <table class="table table-hover">
         <thead>
           <tr>
-            <th>Artifact</th>
-            <th>Release label</th>
+            <th>Release / artifact</th>
             <th>Source commit</th>
             <th>Verification</th>
             <th>Build</th>
-            <th>Created</th>
+            <th>Reported in</th>
             <th>Retained</th>
+            <th>Created</th>
           </tr>
         </thead>
         <tbody>
           @for(artifact <- detail.artifacts){
             <tr>
               <td>
-                <code>@artifact.artifactId</code>
-                @if(!artifact.available){
-                  <span class="label label-default">Not retained</span>
-                }
+                <strong title="@artifact.artifactId">@artifact.label</strong>
+                <div class="monospace muted" title="@artifact.artifactId">@artifact.compactId</div>
               </td>
               <td>
-                @artifact.releaseLabel match {
-                  case Some(label) => {
-                    @label
-                  }
-                  case None => {
-                    <span class="muted">&mdash;</span>
-                  }
-                }
-              </td>
-              <td>
-                <a href="@url(repository)/commit/@artifact.sourceSha" class="monospace">@artifact.shortSha</a>
+                <a href="@url(repository)/commit/@artifact.sourceSha" class="monospace" title="@artifact.sourceSha">@artifact.shortSha</a>
               </td>
               <td>
                 <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
@@ -249,6 +251,27 @@
                     <div class="muted">verified <span title="@datetime(date)">@datetimeAgo(date)</span></div>
                   }
                   case None => {}
+                }
+                @if(artifact.verifications.nonEmpty){
+                  <details style="margin-top: 4px;">
+                    <summary class="muted" style="cursor: pointer;">Evidence (@artifact.verifications.size)</summary>
+                    <ul style="margin-bottom: 0; padding-left: 18px;">
+                      @for(v <- artifact.verifications){
+                        <li>
+                          <span class="label @v.statusClass">@v.statusLabel</span>
+                          @for(suite <- v.suite){
+                            <span>@suite</span>
+                          }
+                          @for(summary <- v.summary){
+                            <span class="muted">&mdash; @summary</span>
+                          }
+                          @for(date <- v.completedAt){
+                            <span class="muted">(<span title="@datetime(date)">@datetimeAgo(date)</span>)</span>
+                          }
+                        </li>
+                      }
+                    </ul>
+                  </details>
                 }
               </td>
               <td>
@@ -269,7 +292,13 @@
                 }
               </td>
               <td>
-                <span title="@datetime(artifact.createdAt)">@datetimeAgo(artifact.createdAt)</span>
+                @if(artifact.deployedIn.isEmpty){
+                  <span class="muted">&mdash;</span>
+                } else {
+                  @for(environment <- artifact.deployedIn){
+                    <span class="label label-default">@environment</span>
+                  }
+                }
               </td>
               <td>
                 @if(artifact.available){
@@ -278,37 +307,16 @@
                   <span class="label label-default">Unavailable</span>
                 }
               </td>
+              <td>
+                <span title="@datetime(artifact.createdAt)">@datetimeAgo(artifact.createdAt)</span>
+              </td>
             </tr>
-            @if(artifact.verifications.nonEmpty){
-              <tr>
-                <td></td>
-                <td colspan="6">
-                  <div class="muted strong">Verification evidence</div>
-                  <ul style="margin-bottom: 0;">
-                    @for(v <- artifact.verifications){
-                      <li>
-                        <span class="label @v.statusClass">@v.statusLabel</span>
-                        @for(suite <- v.suite){
-                          <span>@suite</span>
-                        }
-                        @for(summary <- v.summary){
-                          <span class="muted">&mdash; @summary</span>
-                        }
-                        @for(date <- v.completedAt){
-                          <span class="muted">(<span title="@datetime(date)">@datetimeAgo(date)</span>)</span>
-                        }
-                      </li>
-                    }
-                  </ul>
-                </td>
-              </tr>
-            }
           }
         </tbody>
       </table>
     }
 
-    <div class="head">Deployment operations</div>
+    <div class="head" id="operations">Deployment operations</div>
     @if(detail.operations.isEmpty){
       <p class="muted">No operations have been recorded.</p>
     } else {
@@ -329,15 +337,18 @@
         <tbody>
           @for(op <- detail.operations){
             <tr>
-              <td><code>@op.id</code></td>
+              <td><span class="monospace" title="@op.id">@op.shortId</span></td>
               <td><span title="@datetime(op.requestedAt)">@datetimeAgo(op.requestedAt)</span></td>
               <td>@op.environment</td>
               <td>@op.kindLabel</td>
               <td><span class="label @op.statusClass">@op.statusLabel</span></td>
               <td>
-                @op.requestedArtifactId match {
-                  case Some(id) => {
-                    <code>@id</code>
+                @op.requestedArtifactLabel match {
+                  case Some(label) => {
+                    <span>@label</span>
+                    @for(compact <- op.requestedArtifactCompactId){
+                      <div class="monospace muted" title="@op.requestedArtifactId.getOrElse(compact)">@compact</div>
+                    }
                   }
                   case None => {
                     <span class="muted">&mdash;</span>
@@ -345,9 +356,12 @@
                 }
               </td>
               <td>
-                @op.priorArtifactId match {
-                  case Some(id) => {
-                    <code>@id</code>
+                @op.priorArtifactLabel match {
+                  case Some(label) => {
+                    <span>@label</span>
+                    @for(compact <- op.priorArtifactCompactId){
+                      <div class="monospace muted" title="@op.priorArtifactId.getOrElse(compact)">@compact</div>
+                    }
                   }
                   case None => {
                     <span class="muted">&mdash;</span>
@@ -366,7 +380,7 @@
                   <div><a href="@url(repository)/deployments/runs/@runNumber">Deployment run #@runNumber</a></div>
                 }
                 @if(canManualActions && op.isActive){
-                  <form method="post" action="@url(repository)/deployments/@detail.target.targetKey/operations/@op.id/cancel" style="display: inline;" onsubmit="return confirm('Cancel operation @op.id?');">
+                  <form method="post" action="@url(repository)/deployments/@detail.target.targetKey/operations/@op.id/cancel" style="display: inline;" onsubmit="return confirm('Cancel operation @op.shortId?');">
                     <input type="submit" class="btn btn-xs btn-danger" value="Cancel"/>
                   </form>
                 }

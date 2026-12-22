@@ -198,6 +198,58 @@ class CDViewsSpec extends AnyFunSuite {
     assert(view.operations.find(_.id == "op-2").exists(op => !op.isActive && op.statusLabel == "Canceled" && op.runNumber.isEmpty))
   }
 
+  test("compact labels make release labels primary and shorten long artifact and operation ids") {
+    assert(CDViews.displayArtifactLabel("sha256:abcdef1234567890", Some(" v2.0.5 ")) == "v2.0.5")
+    assert(CDViews.displayArtifactLabel("sha256:abcdef1234567890", None) == "artifact abcdef12")
+    assert(CDViews.displayArtifactLabel("custom-artifact-id-123456", None) == "artifact custom-artif…")
+    assert(CDViews.displayArtifactLabel("", None) == "Unknown artifact")
+    assert(CDViews.compactArtifactId("sha256:abcdef1234567890") == "sha256:abcdef12…")
+    assert(CDViews.compactArtifactId("sha256:abc") == "sha256:abc")
+    assert(CDViews.compactArtifactId("short-id") == "short-id")
+    assert(CDViews.compactArtifactId("custom-artifact-id-123456") == "custom-artif…")
+    assert(CDViews.compactOperationId("operation-1234567890") == "operatio…")
+    assert(CDViews.compactOperationId("op-1") == "op-1")
+  }
+
+  test("detail resolves previous/requested/prior artifacts to friendly labels and deployed environments") {
+    val oldArtifact = artifact(id = "sha256:1111111111111111", sha = "1111111111111111", label = Some("v2.0.4"))
+    val currentArtifact = artifact(id = "sha256:2222222222222222", sha = "2222222222222222", label = Some("v2.0.5"))
+    val currentState = CDEnvironmentState(
+      "root", "repo", "core-be", "sandpit", Some("sha256:2222222222222222"), Some("2222222222222222"),
+      "current", Some("healthy"), Some("sha256:1111111111111111"), None, Some(now), now, None
+    )
+    val operation = CDOperation(
+      "root", "repo", "operation-1234567890", "core-be", "sandpit", "promote", "succeeded",
+      Some("sha256:2222222222222222"), Some("sha256:1111111111111111"), "root", Some("promote"),
+      None, now, Some(now), Some(now), now, Some(12)
+    )
+    val view = CDViews.detail(
+      target = target(),
+      targetEnvironments = Seq("sandpit"),
+      targetStates = Seq(currentState),
+      artifacts = Seq(oldArtifact, currentArtifact),
+      verifications = Nil,
+      operations = Seq(operation),
+      compare = unknownCompare
+    )
+    val env = view.environments.head
+    assert(env.artifactLabel.contains("v2.0.5"))
+    assert(env.compactArtifactId.contains("sha256:22222222…"))
+    assert(env.previousArtifactLabel.contains("v2.0.4"))
+    assert(env.previousArtifactCompactId.contains("sha256:11111111…"))
+    val currentView = view.artifacts.find(_.artifactId == "sha256:2222222222222222").get
+    assert(currentView.label == "v2.0.5")
+    assert(currentView.compactId == "sha256:22222222…")
+    assert(currentView.deployedIn == Seq("sandpit"))
+    assert(view.artifacts.find(_.artifactId == "sha256:1111111111111111").exists(_.deployedIn.isEmpty))
+    val op = view.operations.head
+    assert(op.shortId == "operatio…")
+    assert(op.requestedArtifactLabel.contains("v2.0.5"))
+    assert(op.requestedArtifactCompactId.contains("sha256:22222222…"))
+    assert(op.priorArtifactLabel.contains("v2.0.4"))
+    assert(op.priorArtifactCompactId.contains("sha256:11111111…"))
+  }
+
   test("run status labels and classes cover waiting, active and terminal states") {
     assert(CDViews.runStatusLabel("waiting") == "Waiting for checks")
     assert(CDViews.runStatusLabel("queued") == "Queued")
@@ -209,6 +261,10 @@ class CDViewsSpec extends AnyFunSuite {
     assert(CDViews.runStatusClass("failure") == CDViews.LabelDanger)
     assert(CDViews.runStatusClass("running") == CDViews.LabelWarning)
     assert(CDViews.runStatusClass("canceled") == CDViews.LabelDefault)
+    assert(CDViews.runStatusBadgeClass("success") == "bg-green")
+    assert(CDViews.runStatusBadgeClass("failure") == "bg-red")
+    assert(CDViews.runStatusBadgeClass("running") == "bg-yellow")
+    assert(CDViews.runStatusBadgeClass("canceled") == "bg-gray")
     assert(CDViews.runTriggerLabel("pull_request_merged") == "Pull Request Merged")
   }
 

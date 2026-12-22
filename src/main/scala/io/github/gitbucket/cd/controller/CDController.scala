@@ -263,9 +263,14 @@ class CDController extends ControllerBase
       deleteCDConfig(repository.owner, repository.name)(session)
       flash.update("info", "CD has been disabled for this repository.")
     } else {
+      val executorType = params.getOrElse("executorType", "")
+      val executorValue = params.get("executorValue").getOrElse {
+        if (executorType == "file") params.getOrElse("executorFile", "")
+        else params.getOrElse("executorScript", "")
+      }
       val input = CDValidation.ConfigInput(
-        executorType = params.getOrElse("executorType", ""),
-        executorValue = params.getOrElse("executorValue", ""),
+        executorType = executorType,
+        executorValue = executorValue,
         requiredContexts = params.getOrElse("requiredContexts", "")
       )
       CDValidation.validateConfig(input) match {

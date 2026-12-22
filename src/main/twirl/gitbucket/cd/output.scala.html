@@ -7,7 +7,7 @@
 @import gitbucket.core.view.helpers._
 @import io.github.gitbucket.cd.view.CDViews
 @import io.github.gitbucket.cd.util.CDRetry
-@gitbucket.core.html.main(s"Deployment run #${run.runNumber} - ${repository.owner}/${repository.name}", Some(repository)) {
+@gitbucket.core.html.main(s"CD run #${run.runNumber} - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     @gitbucket.core.helper.html.information(info)
     @gitbucket.core.helper.html.error(error)
@@ -33,71 +33,78 @@
           }
           <a href="@url(repository)/deployments/runs" class="btn btn-sm btn-default">All runs</a>
         </div>
-        <a href="@url(repository)/deployments">Deployments</a> / <a href="@url(repository)/deployments/runs">Runs</a> / #@run.runNumber
+        <a href="@url(repository)/deployments">CD</a> &gt; <a href="@url(repository)/deployments/runs">Run history</a> &gt; #@run.runNumber
       </div>
-      <div class="panel panel-default">
-        <div class="panel-body">
-          <div class="row">
-            <div class="col-md-6">
-              <dl class="dl-horizontal" style="margin-bottom: 0;">
-                <dt>Status</dt>
-                <dd><span id="cd-run-status" class="label @CDViews.runStatusClass(run.status)">@CDViews.runStatusLabel(run.status)</span></dd>
-                <dt>Trigger</dt>
-                <dd>@CDViews.runTriggerLabel(run.triggerType) / @CDViews.runActionLabel(run.action)</dd>
-                <dt>Branch / Tag</dt>
-                <dd><code>@run.buildBranch</code></dd>
-                <dt>Commit</dt>
-                <dd><a href="@url(repository)/commit/@run.sha" class="monospace">@run.sha.take(7)</a></dd>
-                @if(run.pullRequestId.isDefined){
-                  <dt>Pull request</dt>
-                  <dd><a href="@url(repository)/pull/@run.pullRequestId.get">PR #@run.pullRequestId.get</a> @run.pullRequestTitle.getOrElse("")</dd>
-                }
-                @if(run.releaseTag.isDefined){
-                  <dt>Release</dt>
-                  <dd><code>@run.releaseTag.get</code> @run.releaseName.getOrElse("")</dd>
-                }
-              </dl>
-            </div>
-            <div class="col-md-6">
-              <dl class="dl-horizontal" style="margin-bottom: 0;">
-                <dt>Actor</dt>
-                <dd>@run.actor</dd>
-                @if(run.retryOfRunNumber.isDefined){
-                  <dt>Retry of</dt>
-                  <dd><a href="@url(repository)/deployments/runs/@run.retryOfRunNumber.get">#@run.retryOfRunNumber.get</a></dd>
-                }
-                @if(run.targetKey.isDefined){
-                  <dt>Target</dt>
-                  <dd><code>@run.targetKey.get</code>@for(env <- run.environmentKey){ / <code>@env</code> }</dd>
-                }
-                @if(run.artifactId.isDefined){
-                  <dt>Artifact</dt>
-                  <dd><code>@run.artifactId.get</code></dd>
-                }
-                @if(run.requiredContexts.isDefined && run.requiredContexts.get.nonEmpty){
-                  <dt>Required checks</dt>
-                  <dd><code>@run.requiredContexts.get</code></dd>
-                }
-                <dt>Queued</dt>
-                <dd>@datetime(run.queuedTime)</dd>
-              </dl>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="head">Deployment log</div>
-      <pre class="pre-scrollable" id="cd-run-log" style="max-height: 500px; white-space: pre-wrap;">@log</pre>
+
+      <table class="table">
+        <tr>
+          <td width="250">
+            #@run.runNumber
+            <span class="muted">by @run.actor at @datetime(run.queuedTime)</span><br>
+            <span id="cd-run-status" class="badge @CDViews.runStatusBadgeClass(run.status)">@CDViews.runStatusLabel(run.status)</span>
+            @if(run.retryOfRunNumber.isDefined){
+              <div class="muted">retry of <a href="@url(repository)/deployments/runs/@run.retryOfRunNumber.get">#@run.retryOfRunNumber.get</a></div>
+            }
+          </td>
+          <td width="210">
+            <span class="commit-message"><i class="octicon octicon-git-branch"></i>@run.buildBranch</span><br>
+            <a href="@url(repository)/commit/@run.sha" class="commit-message monospace" title="@run.sha"><i class="octicon octicon-diff"></i>@run.sha.take(7)</a>
+          </td>
+          <td>
+            <strong>@CDViews.runTriggerLabel(run.triggerType) / @CDViews.runActionLabel(run.action)</strong>
+            @if(run.pullRequestId.isDefined){
+              <div class="muted">
+                PR <a href="@url(repository)/pull/@run.pullRequestId.get">#@run.pullRequestId.get</a>
+                @run.pullRequestTitle.getOrElse("")
+              </div>
+            }
+            @if(run.releaseTag.isDefined){
+              <div class="muted">Release <code>@run.releaseTag.get</code> @run.releaseName.getOrElse("")</div>
+            }
+            @if(run.targetKey.isDefined){
+              <div class="muted">
+                Target <code>@run.targetKey.get</code>
+                @for(env <- run.environmentKey){ / <code>@env</code> }
+              </div>
+            }
+            @if(run.artifactId.isDefined){
+              <div class="muted">
+                Artifact <code title="@run.artifactId.get">@CDViews.compactArtifactId(run.artifactId.get)</code>
+              </div>
+            }
+            @if(run.requiredContexts.isDefined && run.requiredContexts.get.nonEmpty){
+              <div class="muted">Required checks: <code>@run.requiredContexts.get</code></div>
+            }
+            @for(reason <- run.reason.filter(_.trim.nonEmpty)){
+              <div class="muted">Reason: @reason</div>
+            }
+          </td>
+          <td class="text-right">
+            @run.endTime match {
+              case Some(end) => {
+                <div>@run.startTime.map(start => s"${(end.getTime - start.getTime) / 1000} sec").getOrElse("")</div>
+                <span class="muted" title="@datetime(end)">@datetimeAgo(end)</span>
+              }
+              case None => {
+                <span class="muted">queued @datetime(run.queuedTime)</span>
+              }
+            }
+          </td>
+        </tr>
+      </table>
+
+      <pre class="pre-scrollable" id="cd-run-log" style="background-color: black; color: white; white-space: pre-wrap; max-height: 500px;">@log</pre>
     </div>
     <script>
     (function(){
       var terminal = @if(run.status == "success" || run.status == "failure" || run.status == "canceled"){ true } else { false };
       var logEl = document.getElementById('cd-run-log');
       var statusEl = document.getElementById('cd-run-status');
-      function labelClass(label){
-        if(label == 'Success') return 'label-success';
-        if(label == 'Failure') return 'label-danger';
-        if(label == 'Canceled' || label == 'Unknown') return 'label-default';
-        return 'label-warning';
+      function badgeClass(label){
+        if(label == 'Success') return 'bg-green';
+        if(label == 'Failure') return 'bg-red';
+        if(label == 'Canceled' || label == 'Unknown') return 'bg-gray';
+        return 'bg-yellow';
       }
       if(!terminal){
         var timer = setInterval(function(){
@@ -108,7 +115,7 @@
             }
             if(data.statusLabel !== undefined){
               statusEl.textContent = data.statusLabel;
-              statusEl.className = 'label ' + labelClass(data.statusLabel);
+              statusEl.className = 'badge ' + badgeClass(data.statusLabel);
             }
             if(data.finished === true){
               clearInterval(timer);

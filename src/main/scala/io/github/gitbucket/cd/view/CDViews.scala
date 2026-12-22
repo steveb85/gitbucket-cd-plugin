@@ -20,7 +20,10 @@ case class EnvironmentStateView(
   previousArtifactId: Option[String],
   checkedSha: Option[String],
   note: Option[String],
-  comparisonLabel: String
+  comparisonLabel: String,
+  compactArtifactId: Option[String] = None,
+  previousArtifactLabel: Option[String] = None,
+  previousArtifactCompactId: Option[String] = None
 )
 
 case class ArtifactSummaryView(
@@ -29,7 +32,8 @@ case class ArtifactSummaryView(
   shortSha: String,
   verificationLabel: String,
   verificationClass: String,
-  available: Boolean
+  available: Boolean,
+  compactId: String = ""
 )
 
 case class TargetRowView(
@@ -72,7 +76,10 @@ case class ArtifactView(
   available: Boolean,
   eligibleForAction: Boolean,
   createdAt: Date,
-  verifications: Seq[VerificationView]
+  verifications: Seq[VerificationView],
+  label: String = "",
+  compactId: String = "",
+  deployedIn: Seq[String] = Nil
 )
 
 case class OperationView(
@@ -90,7 +97,12 @@ case class OperationView(
   reason: Option[String],
   logUrl: Option[String],
   runNumber: Option[Int],
-  isActive: Boolean
+  isActive: Boolean,
+  shortId: String = "",
+  requestedArtifactLabel: Option[String] = None,
+  requestedArtifactCompactId: Option[String] = None,
+  priorArtifactLabel: Option[String] = None,
+  priorArtifactCompactId: Option[String] = None
 )
 
 case class TargetDetailView(
@@ -170,8 +182,45 @@ object CDViews {
     case _ => LabelDefault
   }
 
-  def artifactLabel(artifact: CDArtifact): String = {
-    artifact.releaseLabel.map(_.trim).filter(_.nonEmpty).getOrElse(artifact.artifactId)
+  def artifactLabel(artifact: CDArtifact): String =
+    displayArtifactLabel(artifact.artifactId, artifact.releaseLabel)
+
+  /**
+   * Primary human-readable artifact name: the reported release label when present, otherwise a
+   * compact fallback instead of a long raw digest/artifact id.
+   */
+  def displayArtifactLabel(artifactId: String, releaseLabel: Option[String]): String = {
+    releaseLabel.map(_.trim).filter(_.nonEmpty).getOrElse {
+      val id = Option(artifactId).getOrElse("").trim
+      if (id.startsWith("sha256:")) {
+        val digest = id.drop("sha256:".length)
+        if (digest.isEmpty) "Unknown artifact" else s"artifact ${digest.take(8)}"
+      } else if (id.isEmpty) {
+        "Unknown artifact"
+      } else if (id.length <= 16) {
+        id
+      } else {
+        s"artifact ${id.take(12)}…"
+      }
+    }
+  }
+
+  /** Secondary compact artifact id for display; full value belongs in a title/detail tooltip. */
+  def compactArtifactId(artifactId: String): String = {
+    val value = Option(artifactId).getOrElse("").trim
+    if (value.startsWith("sha256:")) {
+      val digest = value.drop("sha256:".length)
+      if (digest.length <= 8) value else s"sha256:${digest.take(8)}…"
+    } else if (value.length <= 16) {
+      value
+    } else {
+      s"${value.take(12)}…"
+    }
+  }
+
+  def compactOperationId(operationId: String): String = {
+    val value = Option(operationId).getOrElse("").trim
+    if (value.length <= 8) value else s"${value.take(8)}…"
   }
 
   def shortSha(sha: String): String = {
@@ -261,6 +310,13 @@ object CDViews {
       )
     }
     val verificationsByArtifact = verifications.groupBy(_.artifactId)
+    val deployedInByArtifact = targetEnvironments.map { environment =>
+      environment -> targetStates
+        .find(s => s.targetKey == target.targetKey && s.environmentKey == environment)
+        .flatMap(_.artifactId)
+    }.flatMap { case (environment, artifactId) =>
+      artifactId.map(_ -> environment)
+    }.groupBy(_._1).view.mapValues(_.map(_._2).distinct).toMap
     val artifactViews = artifacts
       .sortBy(a => (a.createdAt.getTime, a.artifactId))
       .reverse
@@ -283,14 +339,18 @@ object CDViews {
             .getOrElse(artifact.artifactId, Nil)
             .sortBy(v => (v.createdAt.getTime, v.verificationId))
             .reverse
-            .map(verificationView)
+            .map(verificationView),
+          label = displayArtifactLabel(artifact.artifactId, artifact.releaseLabel),
+          compactId = compactArtifactId(artifact.artifactId),
+          deployedIn = deployedInByArtifact.getOrElse(artifact.artifactId, Nil)
         )
       }
+    val artifactsById = artifacts.map(artifact => artifact.artifactId -> artifact).toMap
     val operationViews = operations
       .filter(_.targetKey == target.targetKey)
       .sortBy(o => (o.requestedAt.getTime, o.operationId))
       .reverse
-      .map(operationView)
+      .map(operationView(_, artifactsById))
     TargetDetailView(target, environments, artifactViews, operationViews)
   }
 
@@ -322,7 +382,10 @@ object CDViews {
         )
       case Some(value) =>
         val artifact = value.artifactId.flatMap(id => artifacts.find(_.artifactId == id))
-        val label = value.artifactId.map(id => artifact.map(artifactLabel).getOrElse(id))
+        val label = value.artifactId.map(id => artifact.map(artifactLabel).getOrElse(displayArtifactLabel(id, None)))
+        val previousLabel = value.previousArtifactId.map { id =>
+          artifacts.find(_.artifactId == id).map(artifactLabel).getOrElse(displayArtifactLabel(id, None))
+        }
         val sha = value.observedSha.orElse(artifact.map(_.sourceSha))
         val comparisonLabel = sha
           .map(value => compare(value, target.integrationRef).label)
@@ -342,7 +405,10 @@ object CDViews {
           previousArtifactId = value.previousArtifactId,
           checkedSha = value.checkedSha,
           note = value.note.map(_.trim).filter(_.nonEmpty),
-          comparisonLabel = comparisonLabel
+          comparisonLabel = comparisonLabel,
+          compactArtifactId = value.artifactId.map(compactArtifactId),
+          previousArtifactLabel = previousLabel,
+          previousArtifactCompactId = value.previousArtifactId.map(compactArtifactId)
         )
     }
   }
@@ -371,7 +437,8 @@ object CDViews {
       shortSha = shortSha(artifact.sourceSha),
       verificationLabel = verificationLabel(artifact.verificationStatus),
       verificationClass = verificationClass(artifact.verificationStatus),
-      available = artifact.available
+      available = artifact.available,
+      compactId = compactArtifactId(artifact.artifactId)
     )
   }
 
@@ -431,7 +498,14 @@ object CDViews {
     )
   }
 
-  private def operationView(operation: CDOperation): OperationView = {
+  private def operationView(operation: CDOperation, artifactsById: Map[String, CDArtifact]): OperationView = {
+    def resolveArtifact(id: Option[String]): (Option[String], Option[String]) =
+      id.map { value =>
+        val label = artifactsById.get(value).map(artifactLabel).getOrElse(displayArtifactLabel(value, None))
+        (Some(label), Some(compactArtifactId(value)))
+      }.getOrElse((None, None))
+    val (requestedLabel, requestedCompact) = resolveArtifact(operation.requestedArtifactId)
+    val (priorLabel, priorCompact) = resolveArtifact(operation.priorArtifactId)
     OperationView(
       id = operation.operationId,
       requestedAt = operation.requestedAt,
@@ -447,7 +521,12 @@ object CDViews {
       reason = operation.reason.map(_.trim).filter(_.nonEmpty),
       logUrl = safeUrl(operation.logUrl),
       runNumber = operation.runNumber,
-      isActive = CDActionPolicy.ActiveOperationStatuses.contains(operation.status)
+      isActive = CDActionPolicy.ActiveOperationStatuses.contains(operation.status),
+      shortId = compactOperationId(operation.operationId),
+      requestedArtifactLabel = requestedLabel,
+      requestedArtifactCompactId = requestedCompact,
+      priorArtifactLabel = priorLabel,
+      priorArtifactCompactId = priorCompact
     )
   }
 
@@ -476,6 +555,14 @@ object CDViews {
     case CDStatus.RunCanceled => LabelDefault
     case CDStatus.RunWaiting | CDStatus.RunQueued | CDStatus.RunRunning => LabelWarning
     case _ => LabelDefault
+  }
+
+  def runStatusBadgeClass(status: String): String = Option(status).getOrElse("").trim.toLowerCase match {
+    case CDStatus.RunSuccess => "bg-green"
+    case CDStatus.RunFailure => "bg-red"
+    case CDStatus.RunCanceled => "bg-gray"
+    case CDStatus.RunWaiting | CDStatus.RunQueued | CDStatus.RunRunning => "bg-yellow"
+    case _ => "bg-gray"
   }
 
   def runTriggerLabel(triggerType: String): String = humanize(triggerType)
