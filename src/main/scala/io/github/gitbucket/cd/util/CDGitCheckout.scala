@@ -5,6 +5,9 @@ import java.io.File
 /**
  * Native git commands used to prepare a deployment workspace without parsing repository packs
  * inside the GitBucket JVM heap.
+ *
+ * `--shared` uses git alternates instead of hardlinking objects (`--local`), because hardlinks are
+ * not supported on Azure Files CIFS mounts and copying large packs would be slow.
  */
 object CDGitCheckout {
 
@@ -18,7 +21,7 @@ object CDGitCheckout {
   def cloneCommand(sourceDir: File, workspace: File): Seq[String] = Seq(
     Executable,
     "clone",
-    "--local",
+    "--shared",
     "--no-checkout",
     "--quiet",
     sourceDir.getAbsoluteFile.getPath,

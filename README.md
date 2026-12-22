@@ -11,12 +11,13 @@ The configured script/file does all deployment lifting. Studio Assistant uses it
 backend rollouts from ACR images and versioned frontend bundle deployment to Azure Blob, but any
 GitBucket user can configure their own deployment script.
 
-> **Status:** `0.4.2` — CI-plugin-shaped deployment runner with hooks, commit-status gating, run
+> **Status:** `0.4.3` — CI-plugin-shaped deployment runner with hooks, commit-status gating, run
 > logs/status, target/environment deployment view, manual promote/rollback and safe retry of failed
-> automated runs. Verified with GitBucket 4.48.0 alongside CI plugin `1.13.5`. `0.4.2` prepares
-> workspaces with native git (avoiding JGit heap OOM on large packs), logs OOM failures and
-> keeps the worker pool alive, and adds Retry for failed automated runs. `0.4.1` fixed
-> service-token and `CD_REPORT_TOKEN` access when `allow_anonymous_access=false`.
+> automated runs. Verified with GitBucket 4.48.0 alongside CI plugin `1.13.5`. `0.4.3` switches
+> native workspace clone from hardlinked `--local` to `--shared` alternates so Azure Files CIFS
+> (where `link()` is unsupported) works. `0.4.2` added native git checkout, OOM logging/worker
+> recovery and Retry for failed automated runs. `0.4.1` fixed service-token and `CD_REPORT_TOKEN`
+> access when `allow_anonymous_access=false`.
 
 ## How it works
 
@@ -44,14 +45,15 @@ GitBucket user can configure their own deployment script.
   - required status contexts can be configured per repository; there is no compile-time dependency
     on the CI plugin — any tool posting GitBucket commit statuses can gate CD;
   - manual actions do not post commit statuses.
-- **Runner:** prepares the workspace with native git (`git clone --local --no-checkout` then
-  `git checkout --detach <sha>`) rather than a JGit full clone, so large repository packs are
-  hardlinked and read by the native git process instead of filling GitBucket's JVM heap. Git
-  checkout has a 5 minute timeout and honors cancellation; checkout output/errors go into the run
-  log. The plugin then prepares the inline script (as `cd-run.sh`) or executes the repository file
-  (`./<path>`), captures output and exit code, enforces a 60 minute timeout and supports
-  cancellation. Runs are stored with status (`waiting`, `queued`, `running`, `success`, `failure`,
-  `canceled`) and logs.
+- **Runner:** prepares the workspace with native git (`git clone --shared --no-checkout` then
+  `git checkout --detach <sha>`) rather than a JGit full clone, so large repository packs are read
+  by the native git process instead of filling GitBucket's JVM heap. `--shared` uses alternates
+  (`.git/objects/info/alternates`) rather than hardlinks, so it works on Azure Files CIFS where
+  `link()` is unsupported and avoids copying large packs on every run. Git checkout has a 5 minute
+  timeout and honors cancellation; checkout output/errors go into the run log. The plugin then
+  prepares the inline script (as `cd-run.sh`) or executes the repository file (`./<path>`), captures
+  output and exit code, enforces a 60 minute timeout and supports cancellation. Runs are stored with
+  status (`waiting`, `queued`, `running`, `success`, `failure`, `canceled`) and logs.
 - **Failure resilience:** `OutOfMemoryError` is recorded in the run log (instead of leaving an
   empty log) and the run is completed as failed with commit status/operation cleanup still applied.
   Worker threads are named `gitbucket-cd-worker-N`; if a worker terminates unexpectedly a
@@ -317,11 +319,11 @@ any) and releases the environment lock.
 
 ## Coexistence with the CI plugin
 
-| | CI plugin (1.13.5) | CD plugin (0.4.2) |
+| | CI plugin (1.13.5) | CD plugin (0.4.3) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.2.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.3.jar` |
 | Tables | `CI_*` | `CD_*` |
 | Repository menu | Build (`/build`) | Deployments (`/deployments`) |
 | Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
@@ -343,7 +345,7 @@ because CD workspaces are checked out with a native `git` process rather than JG
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.4.2.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.3.jar
 ```
 
 For the CI fork with the release notification change:
@@ -354,12 +356,15 @@ migrations run automatically on load. The unit/H2 suite is 68 tests (CI plugin f
 canceled). Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip with
 `sbt "testOnly * -- -l ExternalDBTest"`.
 
-Smoke-tested against GitBucket 4.48.0 with CI 1.13.5 + CD 0.4.2 (native `git 2.34.1` in the
+Smoke-tested against GitBucket 4.48.0 with CI 1.13.5 + CD 0.4.3 (native `git 2.34.1` in the
 GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`):
-- workspace checkout uses native git; run log shows `git_head=<exact SHA>` and clean checkout;
-- a transient script failure records run #1 as failure; **Retry** from the web action creates run
-  #2 with `Retry of run #1 requested by root`, same SHA, and successful `gitbucket-cd`/log; run #1
-  stays unchanged and run #2 links back to #1;
+- 0.4.3 uses `git clone --shared` alternates; in-pod Azure Files CIFS does not support `link()`, so
+  the `--local` hardlink error on run #9 (`Operation not supported`) is avoided. Local smoke
+  confirms shared clone/checkout of the exact SHA, clean workspace, retry flow, temp report-token
+  API read `200`, and both `gitbucket-cd-worker-*` threads alive;
+- 0.4.2 smoke: a transient script failure records run #1 as failure; **Retry** from the web action
+  creates run #2 with `Retry of run #1 requested by root`, same SHA, and successful
+  `gitbucket-cd`/log; run #1 stays unchanged and run #2 links back to #1;
 - retrying a successful run is rejected with the policy message; temp `CD_REPORT_TOKEN` API read
   returns `200`; both `gitbucket-cd-worker-*` threads are alive after runs;
 - upgrade smoke from a 0.4.1 data directory applies `0.4.2.xml` and preserves existing run/log data.

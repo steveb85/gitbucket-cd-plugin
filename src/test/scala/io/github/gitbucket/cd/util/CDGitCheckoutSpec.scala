@@ -6,18 +6,20 @@ import org.scalatest.funsuite.AnyFunSuite
 
 class CDGitCheckoutSpec extends AnyFunSuite {
 
-  test("cloneCommand uses native local no-checkout clone with absolute paths") {
+  test("cloneCommand uses shared alternates without hardlinks and absolute paths") {
     val source = new File("/git-data/repositories/root/smoke.git")
     val workspace = new File("/git-data/repositories/root/smoke/cd/runs/6/workspace")
-    assert(CDGitCheckout.cloneCommand(source, workspace) == Seq(
+    val command = CDGitCheckout.cloneCommand(source, workspace)
+    assert(command == Seq(
       "git",
       "clone",
-      "--local",
+      "--shared",
       "--no-checkout",
       "--quiet",
       source.getAbsolutePath,
       workspace.getAbsolutePath
     ))
+    assert(!command.contains("--local"))
   }
 
   test("checkoutCommand checks out the exact detached SHA quietly") {

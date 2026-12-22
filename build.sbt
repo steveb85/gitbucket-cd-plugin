@@ -1,6 +1,6 @@
 name := "gitbucket-cd-plugin"
 organization := "io.github.gitbucket"
-version := "0.4.2"
+version := "0.4.3"
 scalaVersion := "2.13.18"
 gitbucketVersion := "4.48.0"
 scalacOptions ++= Seq("-deprecation", "-Xsource:3-cross", "-Wconf:msg=will always yield:e")
