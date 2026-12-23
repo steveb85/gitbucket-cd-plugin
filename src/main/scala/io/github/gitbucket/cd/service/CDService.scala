@@ -325,15 +325,18 @@ trait CDService { self: AccountService with RepositoryService =>
     }
   }
 
-  def revokeCDServiceTokensByLabel(
+  def deleteCDServiceTokensByLabel(
     userName: String,
     repositoryName: String,
-    label: String,
-    now: java.util.Date
-  )(implicit s: Session): Unit = {
-    loadCDServiceTokens(userName, repositoryName)
-      .filter(token => token.label == label && token.revokedAt.isEmpty)
-      .foreach(token => saveCDServiceToken(token.copy(revokedAt = Some(now))))
+    label: String
+  )(implicit s: Session): Int = {
+    CDServiceTokens
+      .filter(t =>
+        t.userName === userName.bind &&
+          t.repositoryName === repositoryName.bind &&
+          t.label === label.bind
+      )
+      .delete
   }
 
   // ---------------------------------------------------------------------------------------------

@@ -9,6 +9,7 @@ object CDValidation {
   val MaxScriptLength = 100000
   val ActionKinds: Set[String] = Set(CDStatus.Deploy, CDStatus.Promote, CDStatus.Rollback)
   val ExecutorTypes: Set[String] = Set("script", "file")
+  val ReservedTokenLabelPrefix = "run:"
 
   case class TargetInput(
     targetKey: String,
@@ -59,6 +60,19 @@ object CDValidation {
       .filter(_.nonEmpty)
       .toSeq
       .distinct
+  }
+
+  def validateServiceTokenLabel(value: String): Either[String, String] = {
+    val label = Option(value).getOrElse("").trim
+    if (label.isEmpty) {
+      Left("Label is required.")
+    } else if (label.length > 200) {
+      Left("Label must be 200 characters or less.")
+    } else if (label.toLowerCase(java.util.Locale.ROOT).startsWith(ReservedTokenLabelPrefix)) {
+      Left("Labels starting with 'run:' are reserved for temporary run tokens.")
+    } else {
+      Right(label)
+    }
   }
 
   def validate(input: TargetInput): Either[Seq[String], ValidatedTarget] = {

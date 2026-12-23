@@ -5,7 +5,7 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Automated tests
 
-- Unit/H2 suite: **72 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
+- Unit/H2 suite: **74 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
   dependencies use Testcontainers 1.21.4 (Docker API 1.44-compatible) with `testcontainers-scala`
   0.43.0.
 - Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
@@ -19,8 +19,27 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.6**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.7**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.7
+
+- **Token lifecycle smoke (8 checks):** a manual token labelled `run:root/smoke#999` is rejected;
+  a manual `smoke-manual` token is accepted (`200`). A failed run captures its `CD_REPORT_TOKEN`,
+  which is rejected (`401`) after failure and leaves no `run:` row in **Admin → CD Tokens**. The
+  successful retry's token works during execution (`reporting_api_http=200`, reported artifacts and
+  state) then is rejected (`401`) and absent from the admin table; the manual token remains
+  accepted. A held running run's token is visible as `Active` in the admin table and accepted by
+  the API while running; after cancellation its token is rejected (`401`) and removed from the
+  table. The manual token can still be revoked and remains listed as `Revoked` (`401`); both
+  `gitbucket-cd-worker-*` threads are alive.
+- **Upgrade smoke (3 checks):** starting 0.4.6 data containing legacy revoked `run:root/smoke#1`
+  and `run:root/smoke#2` rows plus a manual token, then upgrading to 0.4.7, the migration leaves
+  no `run:` rows, preserves the manual token (still accepted with `200`), and existing run history
+  remains available.
+- Unit/H2 tests cover `CDValidation.validateServiceTokenLabel` (reserved prefix, trimming,
+  empty/length) and `MigrationSpec` verifies 0.4.7 removes active and revoked `run:` rows while
+  keeping manual tokens including one containing `run:` mid-label.
 
 ### 0.4.6
 

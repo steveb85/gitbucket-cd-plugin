@@ -144,38 +144,37 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
         }
         val runDir = CDUtils.getRunDir(run.userName, run.repositoryName, run.runNumber)
         val workspace = new File(runDir, "workspace")
-        val tokenLabel = s"run:${run.userName}/${run.repositoryName}#${run.runNumber}"
         val reportToken = CDTokenAuth.generateRawToken()
-        Database() withTransaction { implicit session =>
-          saveCDServiceToken(CDServiceToken(
-            userName = run.userName,
-            repositoryName = run.repositoryName,
-            tokenId = UUID.randomUUID().toString,
-            label = tokenLabel,
-            tokenHash = CDTokenAuth.hashToken(reportToken),
-            scopes = CDTokenAuth.scopeString(Seq(CDStatus.ScopeReport)),
-            createdBy = run.actor,
-            createdAt = startTime,
-            lastUsedAt = None,
-            revokedAt = None
-          ))
-        }
-
-        val artifactSha: Option[String] = Database() withTransaction { implicit session =>
-          (for {
-            targetKey <- run.targetKey
-            artifactId <- run.artifactId
-          } yield loadCDArtifacts(run.userName, run.repositoryName, targetKey)
-            .find(_.artifactId == artifactId)
-            .map(_.sourceSha)).flatten
-        }
-
-        val env = CDRunEnvironment.build(run, runDir, workspace, job.apiBaseUrl, reportToken, artifactSha)
         var exitCode: Option[Int] = None
         var finalStatus: String = CDStatus.RunFailure
         var timedOut = false
 
         try {
+          Database() withTransaction { implicit session =>
+            saveCDServiceToken(CDServiceToken(
+              userName = run.userName,
+              repositoryName = run.repositoryName,
+              tokenId = UUID.randomUUID().toString,
+              label = runTokenLabel(run),
+              tokenHash = CDTokenAuth.hashToken(reportToken),
+              scopes = CDTokenAuth.scopeString(Seq(CDStatus.ScopeReport)),
+              createdBy = run.actor,
+              createdAt = startTime,
+              lastUsedAt = None,
+              revokedAt = None
+            ))
+          }
+
+          val artifactSha: Option[String] = Database() withTransaction { implicit session =>
+            (for {
+              targetKey <- run.targetKey
+              artifactId <- run.artifactId
+            } yield loadCDArtifacts(run.userName, run.repositoryName, targetKey)
+              .find(_.artifactId == artifactId)
+              .map(_.sourceSha)).flatten
+          }
+
+          val env = CDRunEnvironment.build(run, runDir, workspace, job.apiBaseUrl, reportToken, artifactSha)
           runDir.mkdirs()
           prepareWorkspace(run, workspace)
           val command = prepareCommand(run, runDir, workspace)
@@ -205,28 +204,31 @@ class CDRunWorker(queue: LinkedBlockingQueue[CDRunJob], workers: LinkedBlockingQ
         } finally {
           val endTime = new Date()
           val output = sb.toString
-          Database() withTransaction { implicit session =>
-            val finalRun = run.copy(
-              status = finalStatus,
-              endTime = Some(endTime),
-              exitCode = exitCode,
-              logOutput = Some(output)
-            )
-            saveCDRun(finalRun)
-            val description = finalStatus match {
-              case CDStatus.RunSuccess => "Deployment succeeded"
-              case CDStatus.RunCanceled => "Deployment canceled"
-              case _ if timedOut => "Deployment timed out"
-              case _ => exitCode.map(code => s"Deployment failed (exit $code)").getOrElse("Deployment failed")
+          try {
+            Database() withTransaction { implicit session =>
+              val finalRun = run.copy(
+                status = finalStatus,
+                endTime = Some(endTime),
+                exitCode = exitCode,
+                logOutput = Some(output)
+              )
+              saveCDRun(finalRun)
+              val description = finalStatus match {
+                case CDStatus.RunSuccess => "Deployment succeeded"
+                case CDStatus.RunCanceled => "Deployment canceled"
+                case _ if timedOut => "Deployment timed out"
+                case _ => exitCode.map(code => s"Deployment failed (exit $code)").getOrElse("Deployment failed")
+              }
+              updateCDRunCommitStatus(
+                finalRun,
+                if (finalStatus == CDStatus.RunSuccess) CommitState.SUCCESS else CommitState.FAILURE,
+                Some(description)
+              )
+              completeCDRun(finalRun, finalStatus, endTime)
             }
-            updateCDRunCommitStatus(
-              finalRun,
-              if (finalStatus == CDStatus.RunSuccess) CommitState.SUCCESS else CommitState.FAILURE,
-              Some(description)
-            )
-            completeCDRun(finalRun, finalStatus, endTime)
+          } finally {
+            FileUtils.deleteQuietly(runDir)
           }
-          FileUtils.deleteQuietly(runDir)
         }
       }
     } finally {

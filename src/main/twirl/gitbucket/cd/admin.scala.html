@@ -28,6 +28,10 @@
             a GitBucket CI build). Site-administrator-only actions, executor configuration and token management are
             never available to service tokens.
           </p>
+          <p class="muted">
+            Labels starting with <code>run:</code> are reserved for temporary tokens created by deployment runs;
+            those tokens appear here only while their run is active and are deleted automatically when the run ends.
+          </p>
           <form action="@context.path/admin/cd/tokens" method="POST" class="form-horizontal" autocomplete="off">
             <div class="form-group">
               <label class="control-label col-md-2" for="repository">Repository</label>

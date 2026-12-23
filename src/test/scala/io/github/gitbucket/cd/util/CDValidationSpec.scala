@@ -67,4 +67,13 @@ class CDValidationSpec extends AnyFunSuite {
     assert(validateConfig(ConfigInput("script", "echo ok", "gitbucket-cd")).left.exists(_.exists(_.contains("own status"))))
     assert(validateConfig(ConfigInput("script", "echo ok", "bad context")).isLeft)
   }
+
+  test("service token label validation trims valid labels and reserves the run: prefix") {
+    assert(validateServiceTokenLabel("  dispatcher  ") == Right("dispatcher"))
+    assert(validateServiceTokenLabel("manual-run:deploy") == Right("manual-run:deploy"))
+    assert(validateServiceTokenLabel("").left.exists(_.contains("required")))
+    assert(validateServiceTokenLabel("x" * 201).left.exists(_.contains("200")))
+    assert(validateServiceTokenLabel("run:root/smoke#1").left.exists(_.contains("reserved")))
+    assert(validateServiceTokenLabel("RUN:root/smoke#1").left.exists(_.contains("reserved")))
+  }
 }

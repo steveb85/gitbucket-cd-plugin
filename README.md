@@ -42,7 +42,7 @@ Requirements:
 
 Install:
 
-1. Download `gitbucket-cd-plugin-0.4.6.jar` from
+1. Download `gitbucket-cd-plugin-0.4.7.jar` from
    [the releases page](https://github.com/steveb85/gitbucket-cd-plugin/releases).
 2. Copy the JAR into `GITBUCKET_HOME/plugins/`. If using the CI plugin too, copy
    `gitbucket-ci-plugin-1.13.5.jar` alongside it.
@@ -69,7 +69,7 @@ Install:
 
 | Plugin version | GitBucket version | Notes |
 |----------------|-------------------|-------|
-| 0.4.x (current 0.4.6) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
+| 0.4.x (current 0.4.7) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
 
 See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/verification.md](docs/verification.md)
 for the test/smoke coverage recorded for each release.
@@ -257,7 +257,8 @@ its own menu entry.
 
 Migrations: `update/gitbucket-cd_0.1.0.xml` (targets/artifacts/etc.), `0.3.0.xml` (service tokens +
 environment locks), `0.4.0.xml` (CD config, runs, operation run link; drops old adapter/claim
-columns), `0.4.2.xml` (adds nullable `CD_RUN_DETAIL.RETRY_OF_RUN_NUMBER`).
+columns), `0.4.2.xml` (adds nullable `CD_RUN_DETAIL.RETRY_OF_RUN_NUMBER`), `0.4.7.xml` (removes
+legacy temporary `run:` tokens from `CD_SERVICE_TOKEN`; no schema change).
 
 | Table | Meaning |
 |-------|---------|
@@ -270,7 +271,7 @@ columns), `0.4.2.xml` (adds nullable `CD_RUN_DETAIL.RETRY_OF_RUN_NUMBER`).
 | `CD_VERIFICATION` | Individual verification evidence records (suite, status, summary, build link, timestamps) |
 | `CD_ENVIRONMENT_STATE` | Observed state per target/environment: artifact, observed SHA, status, health, previous artifact, checked SHA, observation time, note |
 | `CD_OPERATION` | Manual action audit: kind, status, requested/prior artifact, actor, reason, timestamps, linked run number |
-| `CD_SERVICE_TOKEN` | Repository-scoped reporting token metadata (SHA-256 hash, scopes, creator, timestamps, revocation) |
+| `CD_SERVICE_TOKEN` | Repository-scoped reporting token metadata: long-lived manual service tokens until revoked, plus temporary per-run tokens that exist only while their run is active (SHA-256 hash, scopes, creator, timestamps, revocation) |
 | `CD_ENVIRONMENT_LOCK` | One active manual operation lock per target + environment |
 
 ## Reporting API (`/api/cd/v1`)
@@ -285,8 +286,12 @@ All paths are under `/api/cd/v1/repos/:owner/:repository`.
   - register/update artifacts, record verification evidence, report environment state and operation
     records;
   - service tokens cannot request/cancel manual actions or manage tokens.
-- Temporary run tokens are created per run with the same `report` scope and label
-  `run:owner/repo#runNumber`, injected as `CD_REPORT_TOKEN`, and revoked on run completion/cancel.
+  - labels starting with `run:` are reserved and rejected for manually created tokens.
+- Temporary run tokens are created when a run starts executing with the same `report` scope and
+  label `run:owner/repo#runNumber`, injected as `CD_REPORT_TOKEN`, and **deleted** when the run
+  finishes — whether it succeeds, fails, times out, is canceled or is recovered as interrupted.
+  They appear in **Admin → CD Tokens** only while active; long-lived manual service tokens remain
+  in the table until manually revoked.
 - The plugin declares `/api/cd/v1` in `Plugin.anonymousAccessiblePaths` so GitBucket's global
   `PreProcessController` lets token-bearing requests reach `CDApiController` when
   `allow_anonymous_access=false`. The controller enforces its own authentication: invalid or
@@ -440,11 +445,11 @@ CD_URL="$CD_API_URL" CD_SERVICE_TOKEN="$CD_REPORT_TOKEN" \
 
 ## Coexistence with the CI plugin
 
-| | CI plugin (1.13.5) | CD plugin (0.4.6) |
+| | CI plugin (1.13.5) | CD plugin (0.4.7) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.6.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.7.jar` |
 | Tables | `CI_*` | `CD_*` |
 | Repository menu | Build (`/build`) | Deployments (`/deployments`), Deployment logs (`/deployments/runs`) |
 | Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
@@ -466,7 +471,7 @@ because CD workspaces are checked out with a native `git` process rather than JG
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.4.6.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.7.jar
 ```
 
 Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip them with:
@@ -482,6 +487,9 @@ GitHub Actions runs `sbt test` and `sbt assembly` on Java 17 and 25. See
 
 See [CHANGELOG.md](CHANGELOG.md).
 
+- **0.4.7** — temporary per-run report tokens are deleted when the run ends (success, failure,
+  cancel or recovery) instead of remaining as `Revoked` rows; manual service tokens are unchanged.
+  `run:` token labels are reserved, and the 0.4.7 migration clears legacy run tokens.
 - **0.4.6** — add a second repository side-menu entry **Deployment logs** (`/deployments/runs`)
   for direct access to Build-style run history and logs, with independent menu highlighting from
   **Deployments**; run detail breadcrumb is `Deployment logs > #N`.

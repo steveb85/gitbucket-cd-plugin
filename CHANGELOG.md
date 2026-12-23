@@ -3,6 +3,25 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.7] - 2026-12-23
+
+### Changed
+
+- Temporary per-run report tokens (`run:<owner>/<repository>#<runNumber>`) are now **deleted** when
+  the run reaches any terminal outcome — success, failure, timeout, OOM, manual cancel or startup
+  recovery — instead of remaining permanently as `Revoked` rows. They appear in **Admin → CD
+  Tokens** only while the run is active. Manually created service tokens are unchanged and manual
+  revocation still keeps the row as `Revoked`.
+- `run:` is reserved for temporary run-token labels; manual token creation rejects labels starting
+  with `run:` (case-insensitive), and the Admin → CD Tokens page explains the lifecycle.
+- Run worker now creates the token inside the guarded execution block so setup failures after a
+  run is claimed still finish the run and clean up its token.
+
+### Database
+
+- Added migration `update/gitbucket-cd_0.4.7.xml`, deleting legacy `run:%` rows (active and
+  revoked) from `CD_SERVICE_TOKEN`. No schema changes.
+
 ## [0.4.6] - 2026-12-21
 
 ### Added

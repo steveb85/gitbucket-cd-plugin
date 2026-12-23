@@ -377,10 +377,9 @@ class CDController extends ControllerBase
     if (parts.length != 2 || parts.exists(_.isEmpty)) {
       errors += "Repository must be specified as owner/repository."
     }
-    if (label.isEmpty) {
-      errors += "Label is required."
-    } else if (label.length > 200) {
-      errors += "Label must be 200 characters or less."
+    CDValidation.validateServiceTokenLabel(label) match {
+      case Left(message) => errors += message
+      case Right(_) => ()
     }
     val normalizedScopes = CDTokenAuth.normalizeScopes(scopes) match {
       case Left(message) => errors += message; Seq.empty[String]

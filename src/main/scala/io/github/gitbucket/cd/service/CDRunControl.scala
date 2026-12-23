@@ -24,6 +24,10 @@ trait CDRunControl { self: CDService with AccountService with RepositoryService 
     }
   }
 
+  /** Label of the temporary report token owned by a deployment run. */
+  def runTokenLabel(run: CDRun): String =
+    s"run:${run.userName}/${run.repositoryName}#${run.runNumber}"
+
   def updateCDRunCommitStatus(run: CDRun, state: CommitState, description: Option[String])(implicit s: Session): Unit = {
     if (run.postStatus) {
       getAccountByUserName(run.actor).orElse(getAccountByUserName(run.userName)).foreach { account =>
@@ -65,11 +69,10 @@ trait CDRunControl { self: CDService with AccountService with RepositoryService 
         releaseCDEnvironmentLock(run.userName, run.repositoryName, operation.targetKey, operation.environmentKey, operation.operationId)
       }
     }
-    revokeCDServiceTokensByLabel(
+    deleteCDServiceTokensByLabel(
       run.userName,
       run.repositoryName,
-      s"run:${run.userName}/${run.repositoryName}#${run.runNumber}",
-      now
+      runTokenLabel(run)
     )
   }
 

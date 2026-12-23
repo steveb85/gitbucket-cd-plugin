@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<changeSet>
+  <!-- Temporary per-run report tokens now live only while their run is active. -->
+  <delete tableName="CD_SERVICE_TOKEN">
+    <where>LABEL LIKE 'run:%'</where>
+  </delete>
+</changeSet>

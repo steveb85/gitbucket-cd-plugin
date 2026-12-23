@@ -68,6 +68,51 @@ class MigrationSpec extends AnyFunSuite {
     }
   }
 
+  test("Migration 0.4.7 removes run tokens and keeps manual service tokens") {
+    val conn = DriverManager.getConnection("jdbc:h2:mem:cd-migration-047", "sa", "sa")
+    try {
+      val loader = Thread.currentThread().getContextClassLoader()
+      new Solidbase().migrate(
+        conn,
+        loader,
+        new H2Database(),
+        new Module(plugin.pluginId, plugin.versions.dropRight(1).asJava)
+      )
+      Using.resource(conn.createStatement()) { st =>
+        st.executeUpdate(
+          "INSERT INTO CD_SERVICE_TOKEN (USER_NAME, REPOSITORY_NAME, TOKEN_ID, LABEL, TOKEN_HASH, SCOPES, CREATED_BY, CREATED_AT, LAST_USED_AT, REVOKED_AT) " +
+            "VALUES ('root', 'smoke', 'run-revoked', 'run:root/smoke#1', 'hash-run-1', 'report', 'root', CURRENT_TIMESTAMP, NULL, CURRENT_TIMESTAMP)"
+        )
+        st.executeUpdate(
+          "INSERT INTO CD_SERVICE_TOKEN (USER_NAME, REPOSITORY_NAME, TOKEN_ID, LABEL, TOKEN_HASH, SCOPES, CREATED_BY, CREATED_AT, LAST_USED_AT, REVOKED_AT) " +
+            "VALUES ('root', 'smoke', 'run-active', 'run:root/smoke#2', 'hash-run-2', 'report', 'root', CURRENT_TIMESTAMP, NULL, NULL)"
+        )
+        st.executeUpdate(
+          "INSERT INTO CD_SERVICE_TOKEN (USER_NAME, REPOSITORY_NAME, TOKEN_ID, LABEL, TOKEN_HASH, SCOPES, CREATED_BY, CREATED_AT, LAST_USED_AT, REVOKED_AT) " +
+            "VALUES ('root', 'smoke', 'manual-1', 'dispatcher', 'hash-manual-1', 'report', 'root', CURRENT_TIMESTAMP, NULL, NULL)"
+        )
+        st.executeUpdate(
+          "INSERT INTO CD_SERVICE_TOKEN (USER_NAME, REPOSITORY_NAME, TOKEN_ID, LABEL, TOKEN_HASH, SCOPES, CREATED_BY, CREATED_AT, LAST_USED_AT, REVOKED_AT) " +
+            "VALUES ('root', 'smoke', 'manual-2', 'manual-run:deploy', 'hash-manual-2', 'report', 'root', CURRENT_TIMESTAMP, NULL, CURRENT_TIMESTAMP)"
+        )
+      }
+      new Solidbase().migrate(
+        conn,
+        loader,
+        new H2Database(),
+        new Module(plugin.pluginId, plugin.versions.asJava)
+      )
+      val labels = Using.resource(conn.createStatement().executeQuery("SELECT LABEL FROM CD_SERVICE_TOKEN ORDER BY LABEL")) { rs =>
+        val values = scala.collection.mutable.ArrayBuffer.empty[String]
+        while (rs.next()) values += rs.getString(1)
+        values.toSeq
+      }
+      assert(labels == Seq("dispatcher", "manual-run:deploy"))
+    } finally {
+      conn.close()
+    }
+  }
+
   implicit private val suiteDescription: Description = Description.createSuiteDescription(getClass)
 
   Seq("8.0", "5.7").foreach { tag =>
