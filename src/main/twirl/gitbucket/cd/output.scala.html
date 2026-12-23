@@ -8,7 +8,7 @@
 @import io.github.gitbucket.cd.view.CDViews
 @import io.github.gitbucket.cd.util.CDRetry
 @gitbucket.core.html.main(s"Deployment run #${run.runNumber} - ${repository.owner}/${repository.name}", Some(repository)) {
-  @gitbucket.core.html.menu("deployments", repository) {
+  @gitbucket.core.html.menu("deployment-logs", repository) {
     @gitbucket.core.helper.html.information(info)
     @gitbucket.core.helper.html.error(error)
     <div id="cd-run-app">
@@ -31,9 +31,9 @@
               <input type="submit" class="btn btn-sm btn-danger" value="Cancel run"/>
             </form>
           }
-          <a href="@url(repository)/deployments/runs" class="btn btn-sm btn-default">All runs</a>
+          <a href="@url(repository)/deployments/runs" class="btn btn-sm btn-default">All logs</a>
         </div>
-        <a href="@url(repository)/deployments">Deployments</a> &gt; <a href="@url(repository)/deployments/runs">Run history</a> &gt; #@run.runNumber
+        <a href="@url(repository)/deployments/runs">Deployment logs</a> &gt; #@run.runNumber
       </div>
 
       <table class="table">

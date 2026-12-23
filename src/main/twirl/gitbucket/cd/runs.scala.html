@@ -6,15 +6,15 @@
 @import gitbucket.core.view.helpers._
 @import io.github.gitbucket.cd.view.CDViews
 @import io.github.gitbucket.cd.util.CDRetry
-@gitbucket.core.html.main(s"Deployment runs - ${repository.owner}/${repository.name}", Some(repository)) {
-  @gitbucket.core.html.menu("deployments", repository) {
+@gitbucket.core.html.main(s"Deployment logs - ${repository.owner}/${repository.name}", Some(repository)) {
+  @gitbucket.core.html.menu("deployment-logs", repository) {
     @gitbucket.core.helper.html.information(info)
     @gitbucket.core.helper.html.error(error)
     <div class="head" style="height: 24px;">
       <div class="pull-right">
         <a href="@url(repository)/deployments" class="btn btn-sm btn-default">Deployments overview</a>
       </div>
-      <a href="@url(repository)/deployments">Deployments</a> / Runs
+      Deployment logs
     </div>
     <p class="muted">
       Every hook-triggered or manual deployment run, with status, context and logs. Hook runs wait for the

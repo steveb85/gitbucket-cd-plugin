@@ -3,6 +3,19 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.6] - 2026-12-21
+
+### Added
+
+- Added a second repository side-nav entry **Deployment logs** (`/deployments/runs`, key
+  `deployment-logs`) alongside **Deployments** (`/deployments`), giving direct access to the
+  Build-style run history and logs. Run list and run detail pages highlight **Deployment logs**;
+  overview and target detail highlight **Deployments**.
+- Renamed the runs page title/heading to **Deployment logs**; run detail breadcrumb is
+  `Deployment logs > #N` with an `All logs` button; overview/target link button renamed to
+  **Deployment logs**.
+- No database migration (version-only plugin update).
+
 ## [0.4.5] - 2026-12-21
 
 ### Changed

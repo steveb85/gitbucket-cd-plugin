@@ -5,7 +5,7 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Automated tests
 
-- Unit/H2 suite: **71 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
+- Unit/H2 suite: **72 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
   dependencies use Testcontainers 1.21.4 (Docker API 1.44-compatible) with `testcontainers-scala`
   0.43.0.
 - Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
@@ -19,8 +19,19 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.5**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.6**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.6
+
+- **Deployment logs menu smoke (10 checks):** repository side nav renders both **Deployments**
+  (`/deployments`) and **Deployment logs** (`/deployments/runs`); rendered HTML confirms the
+  active class moves from `Deployments` on overview/target pages to `Deployment logs` on runs and
+  run detail pages.
+- Runs page title/heading is `Deployment logs`; run detail breadcrumb is
+  `Deployment logs > #N` with `All logs`; overview/target button says `Deployment logs`.
+- Badge/naming, compact IDs, collapsed evidence, checkout/retry/token/worker checks from 0.4.5
+  continue to pass.
 
 ### 0.4.5
 

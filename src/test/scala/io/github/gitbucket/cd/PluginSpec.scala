@@ -9,4 +9,8 @@ class PluginSpec extends AnyFunSuite {
   test("CD API is anonymous-accessible at the GitBucket filter so token auth reaches the controller") {
     assert(plugin.anonymousAccessiblePaths.contains("/api/cd/v1"))
   }
+
+  test("plugin exposes Deployments and Deployment logs repository menus") {
+    assert(plugin.repositoryMenus.size == 2)
+  }
 }
