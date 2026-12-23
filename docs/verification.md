@@ -51,7 +51,9 @@ native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=fa
 ### 0.4.4
 
 - **UI/config smoke (13 checks):** the CD settings page shows radio **CD script / CD file** fields
-  (no executor dropdown), saves/renders the selected file field, and writes **CD** titles/tabs.
+  (no executor dropdown), saves/renders the selected file field, and writes **CD** titles/tabs
+  (historical 0.4.4 UI; 0.4.5 restored **Deployments** navigation and replaced the `Current` badge
+  with separate state/health/checks/drift badges).
 - Target page renders environment cards (current `v2.0.5` / previous `v2.0.4`), compact
   `sha256:11111111…` / `sha256:22222222…` IDs without showing full IDs in visible text, candidate
   chooser and collapsed evidence.

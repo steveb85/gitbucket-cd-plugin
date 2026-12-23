@@ -10,9 +10,9 @@ The configured script/file does all deployment lifting. Studio Assistant uses it
 backend rollouts from ACR images and versioned frontend bundle deployment to Azure Blob, but any
 GitBucket user can configure their own deployment script.
 
-![CD overview](docs/images/deployments.png)
+![Deployments overview](docs/images/deployments.png)
 
-![CD runs](docs/images/deployment-runs.png)
+![Deployment logs](docs/images/deployment-runs.png)
 
 ## Why this exists
 
@@ -169,7 +169,7 @@ Target keys and environment keys use lowercase letters, digits, hyphens and unde
 single configured CD script decides what each target/environment means and reports the observed
 state back through the reporting API.
 
-![CD settings](docs/images/settings.png)
+![Deployments settings](docs/images/settings.png)
 
 ## Environment variables exposed to the CD script
 
