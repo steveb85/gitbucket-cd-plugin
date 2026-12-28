@@ -37,8 +37,9 @@
             @for(environment <- overview.environments){
               <th style="min-width: 190px;">@environment</th>
             }
-            <th style="min-width: 180px;">Latest artifact</th>
-            <th style="min-width: 160px;">Latest artifact rollout</th>
+            <th style="min-width: 160px;">Environment drift</th>
+            <th style="min-width: 170px;">Newest artifact</th>
+            <th style="min-width: 170px;">Newest artifact rollout</th>
           </tr>
         </thead>
         <tbody>
@@ -73,8 +74,10 @@
                           <i class="octicon @CDViews.verificationIcon(label)" style="color: inherit;"></i><span class="sr-only">Checks: @label</span>
                         </span>
                       }
-                      <span class="@CDViews.iconTextClass(cell.comparisonClass)" style="margin-left: 5px;" title="vs @row.target.integrationRef: @cell.comparisonLabel" aria-label="vs @row.target.integrationRef: @cell.comparisonLabel">
-                        <i class="octicon @CDViews.comparisonIcon(cell.comparisonLabel)" style="color: inherit;"></i><span class="sr-only">vs @row.target.integrationRef: @cell.comparisonLabel</span>
+                    </div>
+                    <div style="margin-bottom: 4px; white-space: normal; font-size: 12px;">
+                      <span class="@CDViews.iconTextClass(cell.comparisonClass)" title="Branch drift vs @row.target.integrationRef: @cell.comparisonLabel" aria-label="Branch drift: @cell.comparisonLabel">
+                        <i class="octicon @CDViews.comparisonIcon(cell.comparisonLabel)" style="color: inherit;"></i> @cell.comparisonLabel
                       </span>
                     </div>
                     @for(label <- cell.artifactLabel){
@@ -98,6 +101,7 @@
                     }
                     @for(date <- cell.observedAt){
                       <div class="muted" style="font-size: 12px;">
+                        State reported
                         <time datetime="@CDViews.isoInstant(date)" title="@datetime(date)">@datetime(date) <span class="muted">(@datetimeAgo(date))</span></time>
                       </div>
                     }
@@ -105,12 +109,20 @@
                 </td>
               }
               <td>
+                <span class="label @row.environmentDrift.cssClass" title="@row.environmentDrift.title">
+                  <i class="octicon @CDViews.statusIconForClass(row.environmentDrift.cssClass)" style="color: inherit;"></i> @row.environmentDrift.label
+                </span>
+                @for(detail <- row.environmentDrift.detail){
+                  <div class="muted" style="margin-top: 4px;">@detail</div>
+                }
+              </td>
+              <td>
                 @row.latestArtifact match {
                   case Some(artifact) => {
                     <div>
                       <strong>@artifact.label</strong>
-                      <span class="@CDViews.iconTextClass(artifact.verificationClass)" style="margin-left: 4px;" title="@artifact.verificationLabel" aria-label="Verification: @artifact.verificationLabel">
-                        <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i><span class="sr-only">@artifact.verificationLabel</span>
+                      <span class="label @artifact.verificationClass" title="@artifact.verificationLabel">
+                        <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i> @artifact.verificationLabel
                       </span>
                     </div>
                     <div class="monospace muted" title="@artifact.artifactId">@artifact.compactId</div>
@@ -142,11 +154,13 @@
         <p style="margin-top: 6px;">
           This is a read-only deployment overview: a verified artifact is not a deployment, and each environment shows
           only state reported by the CD script. The state badge shows Reported state (Deployed, Pending, Failed,
-          Rolled back or Unknown). Icons next to it show <strong>Health</strong> as reported by the script,
-          <strong>Checks</strong> (verification status of the deployed artifact), and drift
-          <strong>vs the integration ref</strong> computed from the repository commit graph (not an affected-app count).
-          <strong>Latest artifact</strong> is the newest verified artifact registered for the target, not necessarily
-          what is deployed. Hover any icon for its exact value.
+          Rolled back or Unknown). Health and Checks are icons with tooltips. The visible drift line in each
+          environment compares its reported commit with the integration ref branch (<strong>branch drift</strong>).
+          <strong>Environment drift</strong> compares the last configured environment (for example production) with the
+          first (for example sandpit) using their source commits. <strong>Newest artifact</strong> is the newest
+          artifact registered for the target — regardless of verification, which is shown as a text label — not
+          necessarily what is deployed. <strong>Newest artifact rollout</strong> compares that newest artifact with each
+          configured environment and explains any environment that is older, failed, pending or unreported.
         </p>
       </details>
     }

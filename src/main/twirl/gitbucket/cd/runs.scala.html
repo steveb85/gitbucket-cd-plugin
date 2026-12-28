@@ -104,6 +104,7 @@
               </td>
               <td class="text-right" width="215">
                 <div class="muted" style="font-size: 12px;">
+                  Queued
                   <time datetime="@CDViews.isoInstant(run.queuedTime)" title="@datetime(run.queuedTime)">@datetime(run.queuedTime)<br><span class="muted">@datetimeAgo(run.queuedTime)</span></time>
                 </div>
                 @run.endTime match {

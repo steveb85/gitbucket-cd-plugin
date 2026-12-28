@@ -8,6 +8,7 @@ trait CDRunComponent { self: gitbucket.core.model.Profile =>
 
   lazy val CDRuns = TableQuery[CDRuns]
   lazy val CDRunDetails = TableQuery[CDRunDetails]
+  lazy val CDRunDetailSummaries = TableQuery[CDRunDetailSummaries]
 
   class CDRuns(tag: Tag) extends Table[CDRunCore](tag, "CD_RUN") {
     val userName = column[String]("USER_NAME", O PrimaryKey)
@@ -58,6 +59,34 @@ trait CDRunComponent { self: gitbucket.core.model.Profile =>
     ) <> ((CDRunCore.apply _).tupled, CDRunCore.unapply)
   }
 
+  /** Same CD_RUN_DETAIL table without LOG_OUTPUT, for lightweight deployment-log list reads. */
+  class CDRunDetailSummaries(tag: Tag) extends Table[CDRunDetailSummary](tag, "CD_RUN_DETAIL") {
+    val userName = column[String]("USER_NAME")
+    val repositoryName = column[String]("REPOSITORY_NAME")
+    val runNumber = column[Int]("RUN_NUMBER")
+    val pullRequestTitle = column[String]("PULL_REQUEST_TITLE")
+    val pullRequestTargetBranch = column[String]("PULL_REQUEST_TARGET_BRANCH")
+    val releaseName = column[String]("RELEASE_NAME")
+    val reason = column[String]("REASON")
+    val queuedTime = column[java.util.Date]("QUEUED_TIME")
+    val startTime = column[java.util.Date]("START_TIME")
+    val endTime = column[java.util.Date]("END_TIME")
+    val retryOfRunNumber = column[Int]("RETRY_OF_RUN_NUMBER")
+    def * = (
+      userName,
+      repositoryName,
+      runNumber,
+      pullRequestTitle.?,
+      pullRequestTargetBranch.?,
+      releaseName.?,
+      reason.?,
+      queuedTime,
+      startTime.?,
+      endTime.?,
+      retryOfRunNumber.?
+    ) <> ((CDRunDetailSummary.apply _).tupled, CDRunDetailSummary.unapply)
+  }
+
   class CDRunDetails(tag: Tag) extends Table[CDRunDetail](tag, "CD_RUN_DETAIL") {
     val userName = column[String]("USER_NAME", O PrimaryKey)
     val repositoryName = column[String]("REPOSITORY_NAME", O PrimaryKey)
@@ -97,6 +126,20 @@ trait CDRunComponent { self: gitbucket.core.model.Profile =>
     ) <> ((CDRunDetail.apply _).tupled, CDRunDetail.unapply)
   }
 }
+
+case class CDRunDetailSummary(
+  userName: String,
+  repositoryName: String,
+  runNumber: Int,
+  pullRequestTitle: Option[String],
+  pullRequestTargetBranch: Option[String],
+  releaseName: Option[String],
+  reason: Option[String],
+  queuedTime: java.util.Date,
+  startTime: Option[java.util.Date],
+  endTime: Option[java.util.Date],
+  retryOfRunNumber: Option[Int]
+)
 
 case class CDRunCore(
   userName: String,

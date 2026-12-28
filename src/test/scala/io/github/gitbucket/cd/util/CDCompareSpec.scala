@@ -31,10 +31,10 @@ class CDCompareSpec extends AnyFunSuite {
         val second = commit("b.txt", "b", "B")
 
         assert(CDCompare.compare(dir, second, "staging") == CDCompare.Counts(0, 0, "staging"))
-        assert(CDCompare.Counts(0, 0, "staging").label == "Matches staging")
-        assert(CDCompare.Counts(0, 2, "staging").label == "2 behind staging")
-        assert(CDCompare.Counts(3, 0, "staging").label == "3 ahead of staging")
-        assert(CDCompare.Counts(1, 2, "staging").label == "1 ahead, 2 behind staging")
+        assert(CDCompare.Counts(0, 0, "staging").label == "Matches branch staging")
+        assert(CDCompare.Counts(0, 2, "staging").label == "2 commits behind branch staging")
+        assert(CDCompare.Counts(3, 0, "staging").label == "3 commits ahead of branch staging")
+        assert(CDCompare.Counts(1, 2, "staging").label == "1 commit ahead, 2 commits behind branch staging")
         assert(CDCompare.compare(dir, first, "staging") == CDCompare.Counts(0, 1, "staging"))
 
         git.checkout().setCreateBranch(true).setName("deployed").call()
@@ -54,6 +54,28 @@ class CDCompareSpec extends AnyFunSuite {
     } finally {
       deleteRecursively(dir)
     }
+  }
+
+  test("Counts and Diverged labels describe branch drift explicitly") {
+    assert(CDCompare.Counts(0, 0, "staging").label == "Matches branch staging")
+    assert(CDCompare.Counts(1, 0, "staging").label == "1 commit ahead of branch staging")
+    assert(CDCompare.Counts(0, 1, "staging").label == "1 commit behind branch staging")
+    assert(CDCompare.Counts(2, 3, "staging").label == "2 commits ahead, 3 commits behind branch staging")
+    assert(CDCompare.Diverged("staging").label == "Diverged from branch staging")
+  }
+
+  test("memoized compare caches identical trimmed SHA pairs once per page") {
+    val calls = scala.collection.mutable.HashMap.empty[(String, String), Int]
+    val memoized = CDCompare.memoized { (sha, ref) =>
+      val key = (sha, ref)
+      calls.update(key, calls.getOrElse(key, 0) + 1)
+      CDCompare.Counts(0, 1, ref)
+    }
+    val first = memoized(" abc ", " staging ")
+    assert(first == CDCompare.Counts(0, 1, "staging"))
+    assert(memoized("abc", "staging") == first)
+    assert(memoized("abc", "other") == CDCompare.Counts(0, 1, "other"))
+    assert(calls.toMap == Map(("abc", "staging") -> 1, ("abc", "other") -> 1))
   }
 
   private def deleteRecursively(file: File): Unit = {

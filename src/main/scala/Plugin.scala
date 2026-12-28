@@ -40,7 +40,8 @@ class Plugin extends gitbucket.core.plugin.Plugin {
     new Version("0.4.7",
       new LiquibaseMigration("update/gitbucket-cd_0.4.7.xml")),
     new Version("0.4.8"),
-    new Version("0.4.9")
+    new Version("0.4.9"),
+    new Version("0.4.10")
   )
 
   override val anonymousAccessiblePaths: Seq[String] = Seq("/api/cd/v1")

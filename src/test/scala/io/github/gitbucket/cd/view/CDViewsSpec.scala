@@ -123,7 +123,7 @@ class CDViewsSpec extends AnyFunSuite {
     assert(row.statusClass == CDViews.LabelInfo)
     assert(row.cells.forall(!_.isKnown))
     assert(row.latestArtifact.exists(_.label == "v2.0.4"))
-    assert(row.comparisonLabel == "2 ahead of staging")
+    assert(row.comparisonLabel == "2 commits ahead of branch staging")
   }
 
   test("overview shows deployed only in environments with reported state and computes target status") {
@@ -146,7 +146,7 @@ class CDViewsSpec extends AnyFunSuite {
     assert(sandpit.verificationLabel.contains("Verified"))
     assert(sandpit.verificationClass.contains(CDViews.LabelSuccess))
     assert(!live.isKnown && live.statusLabel == "Unknown" && live.artifactLabel.isEmpty)
-    assert(row.statusLabel == "Latest artifact deployed to sandpit only")
+    assert(row.statusLabel == "Newest artifact deployed to sandpit only")
   }
 
   test("overview marks latest artifact deployed to all environments separately from env drift badges") {
@@ -159,7 +159,7 @@ class CDViewsSpec extends AnyFunSuite {
       artifactsByTarget = Map("core-be" -> Seq(a)),
       compare = (_, _) => CDCompare.Counts(0, 0, "staging")
     )
-    assert(view.rows.head.statusLabel == "Latest artifact deployed to all environments")
+    assert(view.rows.head.statusLabel == "Newest artifact deployed to all environments")
     assert(view.rows.head.statusClass == CDViews.LabelSuccess)
     assert(view.rows.head.cells.forall(c => c.statusLabel == "Deployed" && c.comparisonClass == CDViews.LabelSuccess))
   }
@@ -184,12 +184,12 @@ class CDViewsSpec extends AnyFunSuite {
     assert(sandpitCell.healthClass.contains(CDViews.LabelSuccess))
     assert(sandpitCell.verificationLabel.contains("Verified"))
     assert(sandpitCell.verificationClass.contains(CDViews.LabelSuccess))
-    assert(sandpitCell.comparisonLabel == "Matches sandpit")
+    assert(sandpitCell.comparisonLabel == "Matches branch sandpit")
     assert(sandpitCell.comparisonClass == CDViews.LabelSuccess)
     assert(productionCell.statusLabel == "Deployed")
-    assert(productionCell.comparisonLabel == "1 behind sandpit")
+    assert(productionCell.comparisonLabel == "1 commit behind branch sandpit")
     assert(productionCell.comparisonClass == CDViews.LabelWarning)
-    assert(view.rows.head.statusLabel == "Latest artifact deployed to all environments")
+    assert(view.rows.head.statusLabel == "Newest artifact deployed to all environments")
   }
 
   test("overview surfaces failed latest verification and deployment status") {
@@ -202,7 +202,7 @@ class CDViewsSpec extends AnyFunSuite {
       artifactsByTarget = Map("core-be" -> Seq(failed)),
       compare = unknownCompare
     ).rows.head
-    assert(failedTarget.statusLabel == "Latest artifact failed verification")
+    assert(failedTarget.statusLabel == "Newest artifact failed verification")
     assert(failedTarget.statusClass == CDViews.LabelDanger)
 
     val stateOnly = CDViews.overview(
@@ -250,7 +250,7 @@ class CDViewsSpec extends AnyFunSuite {
       operations = Seq(op1, op2),
       compare = (_, _) => CDCompare.Counts(0, 1, "staging")
     )
-    assert(view.environments.find(_.environment == "sandpit").exists(_.comparisonLabel == "1 behind staging"))
+    assert(view.environments.find(_.environment == "sandpit").exists(_.comparisonLabel == "1 commit behind branch staging"))
     assert(view.artifacts.size == 1)
     assert(view.artifacts.head.verifications.map(_.id) == Seq("e2e", "unit"))
     assert(view.artifacts.head.verifications.head.statusLabel == "Failed")
@@ -430,11 +430,13 @@ class CDViewsSpec extends AnyFunSuite {
   }
 
   test("compact target status labels preserve the full meaning as title") {
-    assert(CDViews.targetStatusShortLabel("Latest artifact deployed to all environments") == "All environments")
-    assert(CDViews.targetStatusShortLabel("Latest artifact deployed to sandpit only") == "Sandpit only")
-    assert(CDViews.targetStatusShortLabel("Latest artifact deployed to sandpit, production only") == "Sandpit, Production only")
+    assert(CDViews.targetStatusShortLabel("Newest artifact deployed to all environments") == "All environments")
+    assert(CDViews.targetStatusShortLabel("Newest artifact deployed to sandpit only") == "Sandpit only")
+    assert(CDViews.targetStatusShortLabel("Newest artifact deployed to sandpit, production only") == "Sandpit, Production only")
     assert(CDViews.targetStatusShortLabel("Verified candidate available") == "Verified candidate")
-    assert(CDViews.targetStatusShortLabel("Latest artifact failed verification") == "Verification failed")
+    assert(CDViews.targetStatusShortLabel("Newest artifact failed verification") == "Verification failed")
+    assert(CDViews.targetStatusShortLabel("Newest artifact verification pending") == "Verification pending")
+    assert(CDViews.targetStatusShortLabel("Newest artifact verification unknown") == "Verification unknown")
     assert(CDViews.targetStatusShortLabel("Deployment failed") == "Deployment failed")
     assert(CDViews.targetStatusShortLabel("Unknown") == "Unknown")
     assert(CDViews.targetStatusShortLabel("Custom") == "Custom")
@@ -466,11 +468,11 @@ class CDViewsSpec extends AnyFunSuite {
       artifactsByTarget = Map("core-be" -> Seq(old, current)),
       compare = unknownCompare
     ).rows.head
-    assert(partial.statusLabel == "Latest artifact deployed to sandpit only")
+    assert(partial.statusLabel == "Newest artifact deployed to sandpit only")
     assert(partial.shortStatusLabel == "Sandpit only")
     assert(partial.statusClass == CDViews.LabelInfo)
-    assert(partial.statusDetail.contains("Production on v2.0.2"))
-    assert(partial.statusTitle == "Latest artifact deployed to sandpit only — Production on v2.0.2")
+    assert(partial.statusDetail.contains("Production is on v2.0.2"))
+    assert(partial.statusTitle == "Newest artifact deployed to sandpit only — Production is on v2.0.2")
 
     val coreFe = target(key = "core-fe")
     val unreported = CDViews.overview(
@@ -487,9 +489,9 @@ class CDViewsSpec extends AnyFunSuite {
       artifactsByTarget = Map("core-fe" -> Seq(current)),
       compare = unknownCompare
     ).rows.head
-    assert(unreported.statusLabel == "Latest artifact deployed to sandpit only")
+    assert(unreported.statusLabel == "Newest artifact deployed to sandpit only")
     assert(unreported.statusClass == CDViews.LabelInfo)
-    assert(unreported.statusDetail.contains("Production not reported"))
+    assert(unreported.statusDetail.contains("Production has no reported state"))
 
     val allDeployed = CDViews.overview(
       targets = Seq(target()),
@@ -502,10 +504,10 @@ class CDViewsSpec extends AnyFunSuite {
       artifactsByTarget = Map("core-be" -> Seq(current)),
       compare = unknownCompare
     ).rows.head
-    assert(allDeployed.statusLabel == "Latest artifact deployed to all environments")
+    assert(allDeployed.statusLabel == "Newest artifact deployed to all environments")
     assert(allDeployed.shortStatusLabel == "All environments")
     assert(allDeployed.statusClass == CDViews.LabelSuccess)
-    assert(allDeployed.statusDetail.isEmpty)
+    assert(allDeployed.statusDetail.contains("Deployed to sandpit and production"))
 
     val failedProduction = state(
       env = "production",
@@ -535,6 +537,133 @@ class CDViewsSpec extends AnyFunSuite {
       compare = unknownCompare
     ).rows.head
     assert(candidate.statusDetail.contains("Not reported in any environment"))
+  }
+
+  test("same source SHA with different artifact ids matches environments and rollout") {
+    val newest = artifact(id = "sha256:newest", sha = "abcdef1234567890", label = Some("v2.0.5"), createdAt = now)
+    val alias = artifact(id = "sha256:alias", sha = "abcdef1234567890", label = Some("v2.0.5-alias"), createdAt = older)
+    val states = Seq("sandpit", "production").map { environment =>
+      CDEnvironmentState(
+        "root", "repo", "core-be", environment, Some("sha256:alias"), None,
+        "deployed", Some("healthy"), None, None, Some(now), now, None
+      )
+    }
+    val row = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = states,
+      artifactsByTarget = Map("core-be" -> Seq(alias, newest)),
+      compare = unknownCompare
+    ).rows.head
+    assert(row.latestArtifact.exists(_.artifactId == "sha256:newest"))
+    assert(row.statusLabel == "Newest artifact deployed to all environments")
+    assert(row.statusDetail.contains("Deployed to sandpit and production"))
+    assert(row.environmentDrift.label == "Production matches Sandpit")
+    assert(row.environmentDrift.cssClass == CDViews.LabelSuccess)
+  }
+
+  test("environment drift reports behind, ahead, diverged and not comparable") {
+    def driftRow(
+      states: Seq[CDEnvironmentState],
+      compare: (String, String) => CDCompare.Result = unknownCompare
+    ): EnvironmentDriftView =
+      CDViews.overview(
+        targets = Seq(target()),
+        environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+        environments = Seq("sandpit", "production"),
+        states = states,
+        artifactsByTarget = Map("core-be" -> Seq(artifact())),
+        compare = compare
+      ).rows.head.environmentDrift
+
+    val bothStates = Seq(
+      state(env = "sandpit", artifactId = Some("sha256:abc"), observedSha = Some("1111111111111111")),
+      state(env = "production", artifactId = Some("sha256:abc"), observedSha = Some("2222222222222222"))
+    )
+    val behind = driftRow(bothStates, (sha, ref) =>
+      if (sha == "2222222222222222") CDCompare.Counts(0, 3, ref) else CDCompare.Counts(0, 0, ref))
+    assert(behind.label == "Production is 3 commits behind Sandpit")
+    assert(behind.cssClass == CDViews.LabelWarning)
+
+    val ahead = driftRow(bothStates, (_, ref) => CDCompare.Counts(2, 0, ref))
+    assert(ahead.label == "Production is 2 commits ahead of Sandpit")
+    assert(ahead.cssClass == CDViews.LabelInfo)
+
+    val divergedCounts = driftRow(bothStates, (_, ref) => CDCompare.Counts(1, 2, ref))
+    assert(divergedCounts.label == "Production and Sandpit diverged")
+    assert(divergedCounts.detail.contains("1 commit ahead, 2 commits behind"))
+    assert(divergedCounts.cssClass == CDViews.LabelWarning)
+
+    val diverged = driftRow(bothStates, (_, _) => CDCompare.Diverged("sandpit"))
+    assert(diverged.label == "Production and Sandpit diverged")
+    assert(diverged.detail.contains("no common history"))
+
+    val unknown = driftRow(bothStates, unknownCompare)
+    assert(unknown.label == "Not comparable")
+    assert(unknown.detail.contains("commits could not be compared"))
+
+    val missingProduction = driftRow(Seq(state(env = "sandpit")))
+    assert(missingProduction.label == "Not comparable")
+    assert(missingProduction.detail.contains("Production has no reported commit"))
+
+    val singleEnvironment = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit")),
+      environments = Seq("sandpit"),
+      states = Seq(state()),
+      artifactsByTarget = Map("core-be" -> Seq(artifact())),
+      compare = unknownCompare
+    ).rows.head.environmentDrift
+    assert(singleEnvironment.label == "Not comparable")
+    assert(singleEnvironment.detail.contains("Fewer than two environments"))
+  }
+
+  test("newest unverified artifact does not borrow an older verified artifact's rollout") {
+    val olderVerified = artifact(id = "sha256:old", sha = "1111111111111111", status = "verified", label = Some("v2.0.4"), createdAt = older)
+    val newestFailed = artifact(id = "sha256:new", sha = "2222222222222222", status = "failed", label = Some("v2.0.5"), createdAt = now)
+    val states = Seq("sandpit", "production").map { environment =>
+      state(env = environment, artifactId = Some("sha256:old"), observedSha = Some("1111111111111111"))
+    }
+    val row = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = states,
+      artifactsByTarget = Map("core-be" -> Seq(olderVerified, newestFailed)),
+      compare = unknownCompare
+    ).rows.head
+    assert(row.latestArtifact.exists(_.artifactId == "sha256:new"))
+    assert(row.latestArtifact.exists(_.verificationLabel == "Failed"))
+    assert(row.statusLabel == "Newest artifact failed verification")
+    assert(row.shortStatusLabel == "Verification failed")
+    assert(row.statusClass == CDViews.LabelDanger)
+    assert(row.statusDetail.isEmpty)
+  }
+
+  test("overview memoizes duplicate compare calls per page") {
+    val calls = scala.collection.mutable.HashMap.empty[(String, String), Int]
+    val counting: (String, String) => CDCompare.Result = (sha, ref) => {
+      val key = (sha.trim, ref.trim)
+      calls.update(key, calls.getOrElse(key, 0) + 1)
+      CDCompare.Counts(0, 0, ref)
+    }
+    val memoized = CDCompare.memoized(counting)
+    val coreBeArtifact = artifact(id = "sha256:a1", sha = "abcdef1234567890", createdAt = now)
+    val coreFeArtifact = artifact(id = "sha256:a2", sha = "abcdef1234567890", createdAt = older).copy(targetKey = "core-fe")
+    val view = CDViews.overview(
+      targets = Seq(target(key = "core-be"), target(key = "core-fe")),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit"), "core-fe" -> Seq("sandpit")),
+      environments = Seq("sandpit"),
+      states = Seq(
+        state(targetKey = "core-be", env = "sandpit", artifactId = Some("sha256:a1"), observedSha = Some("abcdef1234567890")),
+        state(targetKey = "core-fe", env = "sandpit", artifactId = Some("sha256:a2"), observedSha = Some("abcdef1234567890"))
+      ),
+      artifactsByTarget = Map("core-be" -> Seq(coreBeArtifact), "core-fe" -> Seq(coreFeArtifact)),
+      compare = memoized
+    )
+    assert(view.rows.size == 2)
+    assert(calls.toMap == Map(("abcdef1234567890", "staging") -> 1))
   }
 
   test("detail scopes environment state to the requested target only") {

@@ -37,6 +37,15 @@
             @for(description <- detail.target.description.map(_.trim).filter(_.nonEmpty)){
               <div class="muted" style="margin-top: 4px;">@description</div>
             }
+            <div style="margin-top: 6px;">
+              <span class="muted">Environment drift:</span>
+              <span class="label @detail.environmentDrift.cssClass" title="@detail.environmentDrift.title">
+                <i class="octicon @CDViews.statusIconForClass(detail.environmentDrift.cssClass)" style="color: inherit;"></i> @detail.environmentDrift.label
+              </span>
+              @for(driftDetail <- detail.environmentDrift.detail){
+                <span class="muted">@driftDetail</span>
+              }
+            </div>
           </div>
           <div class="col-md-5 text-right muted">
             @detail.environments.size environment(s):
@@ -55,10 +64,10 @@
     <details class="muted" style="margin-bottom: 8px;">
       <summary style="cursor: pointer;">How to read this</summary>
       <p style="margin-top: 4px; margin-bottom: 0;">
-        A verified artifact is not a deployment: each environment shows only reported state. Icons show
-        <strong>Health</strong> (reported by the script), <strong>Checks</strong> (verification status of the
-        deployed artifact) and drift <strong>vs the integration ref</strong> (commit graph, not an affected-app
-        count). Hover an icon for its exact value. Latest recorded operation shows manual/reported operations only.
+        A verified artifact is not a deployment: each environment shows only reported state. Health and Checks are
+        icons with tooltips. Branch drift compares the environment commit with the integration ref branch;
+        environment drift compares the last configured environment with the first using source commits. Hover an
+        icon for its exact value. Latest recorded operation shows manual/reported operations only.
       </p>
     </details>
 
@@ -95,8 +104,10 @@
                         <i class="octicon @CDViews.verificationIcon(label)" style="color: inherit;"></i><span class="sr-only">Checks: @label</span>
                       </span>
                     }
-                    <span class="@CDViews.iconTextClass(env.comparisonClass)" title="vs @detail.target.integrationRef: @env.comparisonLabel" aria-label="vs @detail.target.integrationRef: @env.comparisonLabel">
-                      <i class="octicon @CDViews.comparisonIcon(env.comparisonLabel)" style="color: inherit;"></i><span class="sr-only">vs @detail.target.integrationRef: @env.comparisonLabel</span>
+                  </div>
+                  <div style="margin-bottom: 8px; font-size: 12px;">
+                    <span class="@CDViews.iconTextClass(env.comparisonClass)" title="Branch drift vs @detail.target.integrationRef: @env.comparisonLabel" aria-label="Branch drift: @env.comparisonLabel">
+                      <i class="octicon @CDViews.comparisonIcon(env.comparisonLabel)" style="color: inherit;"></i> @env.comparisonLabel
                     </span>
                   </div>
                   <dl class="dl-horizontal" style="margin-bottom: 0;">
@@ -135,7 +146,7 @@
                         }
                       }
                     </dd>
-                    <dt>Observed</dt>
+                    <dt>State reported</dt>
                     <dd>
                       @env.observedAt match {
                         case Some(date) => {
@@ -219,8 +230,8 @@
                             <label style="display: block; font-weight: normal; margin-bottom: 6px; cursor: pointer;">
                               <input type="radio" name="artifact" value="@artifact.artifactId"@if(index == 0){ checked}/>
                               <strong>@artifact.label</strong>
-                              <span class="@CDViews.iconTextClass(artifact.verificationClass)" style="margin-left: 4px;" title="@artifact.verificationLabel" aria-label="Verification: @artifact.verificationLabel">
-                                <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i><span class="sr-only">@artifact.verificationLabel</span>
+                              <span class="label @artifact.verificationClass" title="@artifact.verificationLabel">
+                                <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i> @artifact.verificationLabel
                               </span>
                               @if(artifact.deployedIn.contains(env.environment)){
                                 <span class="label label-info">Reported here</span>
@@ -304,8 +315,8 @@
                 <a href="@url(repository)/commit/@artifact.sourceSha" class="monospace" title="@artifact.sourceSha">@artifact.shortSha</a>
               </td>
               <td>
-                <span class="@CDViews.iconTextClass(artifact.verificationClass)" title="@artifact.verificationLabel" aria-label="Verification: @artifact.verificationLabel">
-                  <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i><span class="sr-only">@artifact.verificationLabel</span>
+                <span class="label @artifact.verificationClass" title="@artifact.verificationLabel">
+                  <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i> @artifact.verificationLabel
                 </span>
                 @for(summary <- artifact.verificationSummary.filter(_.trim.nonEmpty)){
                   <div class="muted">@summary</div>
@@ -324,8 +335,8 @@
                     <ul style="margin-bottom: 0; padding-left: 18px;">
                       @for(v <- artifact.verifications){
                         <li>
-                          <span class="@CDViews.iconTextClass(v.statusClass)" title="@v.statusLabel" aria-label="@v.statusLabel">
-                            <i class="octicon @CDViews.verificationIcon(v.statusLabel)" style="color: inherit;"></i><span class="sr-only">@v.statusLabel</span>
+                          <span class="label @v.statusClass" title="@v.statusLabel">
+                            <i class="octicon @CDViews.verificationIcon(v.statusLabel)" style="color: inherit;"></i> @v.statusLabel
                           </span>
                           @for(suite <- v.suite){
                             <span>@suite</span>
@@ -392,7 +403,7 @@
         <thead>
           <tr>
             <th>Operation</th>
-            <th>When</th>
+            <th>Requested</th>
             <th>Environment</th>
             <th>Kind</th>
             <th>Status</th>

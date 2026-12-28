@@ -2,6 +2,7 @@ package io.github.gitbucket.cd.service
 
 import gitbucket.core.model.Profile.profile.blockingApi._
 import gitbucket.core.service.{AccountService, RepositoryService}
+import io.github.gitbucket.cd.model.Profile._
 
 object CDRunNumberGenerator extends CDService with AccountService with RepositoryService {
 
@@ -10,7 +11,12 @@ object CDRunNumberGenerator extends CDService with AccountService with Repositor
   def next(userName: String, repositoryName: String)(implicit s: Session): Int = synchronized {
     val current = counts.getOrElse(
       (userName, repositoryName),
-      loadCDRuns(userName, repositoryName).map(_.runNumber).maxOption.getOrElse(0)
+      CDRuns
+        .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
+        .map(_.runNumber)
+        .list
+        .maxOption
+        .getOrElse(0)
     )
     val nextNumber = current + 1
     counts.put((userName, repositoryName), nextNumber)

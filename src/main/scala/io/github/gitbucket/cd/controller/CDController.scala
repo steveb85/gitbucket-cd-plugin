@@ -485,13 +485,14 @@ class CDController extends ControllerBase
       target.targetKey -> loadCDArtifacts(repository.owner, repository.name, target.targetKey)(session)
     }.toMap
     val repositoryDir = getRepositoryDir(repository.owner, repository.name)
+    val compare = CDCompare.memoized((sha, ref) => CDCompare.compare(repositoryDir, sha, ref))
     CDViews.overview(
       targets,
       environmentsByTarget,
       environments,
       states,
       artifactsByTarget,
-      (sha, ref) => CDCompare.compare(repositoryDir, sha, ref)
+      compare
     )
   }
 
@@ -503,6 +504,7 @@ class CDController extends ControllerBase
     val verifications = loadCDVerifications(repository.owner, repository.name, target.targetKey)(session)
     val operations = loadCDOperations(repository.owner, repository.name, target.targetKey)(session)
     val repositoryDir = getRepositoryDir(repository.owner, repository.name)
+    val compare = CDCompare.memoized((sha, ref) => CDCompare.compare(repositoryDir, sha, ref))
     CDViews.detail(
       target,
       environments,
@@ -510,7 +512,7 @@ class CDController extends ControllerBase
       artifacts,
       verifications,
       operations,
-      (sha, ref) => CDCompare.compare(repositoryDir, sha, ref)
+      compare
     )
   }
 }

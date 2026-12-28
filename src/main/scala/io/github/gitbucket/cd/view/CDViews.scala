@@ -30,6 +30,13 @@ case class EnvironmentStateView(
   comparisonClass: String = "label-default"
 )
 
+case class EnvironmentDriftView(
+  label: String = "Not comparable",
+  detail: Option[String] = None,
+  cssClass: String = "label-default",
+  title: String = "Not comparable"
+)
+
 case class ArtifactSummaryView(
   artifactId: String,
   label: String,
@@ -49,7 +56,8 @@ case class TargetRowView(
   statusClass: String,
   shortStatusLabel: String = "",
   statusTitle: String = "",
-  statusDetail: Option[String] = None
+  statusDetail: Option[String] = None,
+  environmentDrift: EnvironmentDriftView = EnvironmentDriftView()
 )
 
 case class OverviewView(
@@ -116,7 +124,8 @@ case class TargetDetailView(
   target: CDTarget,
   environments: Seq[EnvironmentStateView],
   artifacts: Seq[ArtifactView],
-  operations: Seq[OperationView]
+  operations: Seq[OperationView],
+  environmentDrift: EnvironmentDriftView = EnvironmentDriftView()
 )
 
 object CDViews {
@@ -179,6 +188,7 @@ object CDViews {
     case CDCompare.Counts(0, 0, _) => LabelSuccess
     case CDCompare.Counts(_, behind, _) if behind > 0 => LabelWarning
     case CDCompare.Counts(ahead, _, _) if ahead > 0 => LabelInfo
+    case CDCompare.Diverged(_) => LabelWarning
     case _ => LabelDefault
   }
 
@@ -297,9 +307,10 @@ object CDViews {
       val comparisonLabel = compareSha
         .map(sha => compare(sha, target.integrationRef).label)
         .getOrElse(CDCompare.Unknown.label)
-      val (statusLabel, statusClass) = targetStatus(latest, targetEnvironments, targetStates)
+      val (statusLabel, statusClass) = targetStatus(latest, targetEnvironments, targetStates, targetArtifacts)
       val rolloutDetail = targetRolloutDetail(latest, targetEnvironments, targetStates, targetArtifacts)
       val statusTitle = rolloutDetail.map(detail => s"$statusLabel — $detail").getOrElse(statusLabel)
+      val environmentDrift = buildEnvironmentDrift(target, targetEnvironments, targetStates, targetArtifacts, compare)
 
       TargetRowView(
         target = target,
@@ -310,7 +321,8 @@ object CDViews {
         statusClass = statusClass,
         shortStatusLabel = targetStatusShortLabel(statusLabel),
         statusTitle = statusTitle,
-        statusDetail = rolloutDetail
+        statusDetail = rolloutDetail,
+        environmentDrift = environmentDrift
       )
     }
     OverviewView(environments, rows)
@@ -377,7 +389,8 @@ object CDViews {
       .sortBy(o => (o.requestedAt.getTime, o.operationId))
       .reverse
       .map(operationView(_, artifactsById))
-    TargetDetailView(target, environments, artifactViews, operationViews)
+    val environmentDrift = buildEnvironmentDrift(target, targetEnvironments, targetScopedStates, artifacts, compare)
+    TargetDetailView(target, environments, artifactViews, operationViews, environmentDrift)
   }
 
   private def environmentStateView(
@@ -476,6 +489,12 @@ object CDViews {
   private def capitalizeValue(value: String): String =
     if (value.isEmpty) value else s"${value.head.toUpper}${value.tail}"
 
+  private def displayEnvironments(environments: Seq[String]): String = environments match {
+    case Nil => ""
+    case single :: Nil => single
+    case _ => s"${environments.init.mkString(", ")} and ${environments.last}"
+  }
+
   private def rolloutEnvironmentDetail(
     environment: String,
     states: Seq[CDEnvironmentState],
@@ -484,7 +503,7 @@ object CDViews {
     val displayEnvironment = capitalizeValue(environment)
     states.find(_.environmentKey == environment) match {
       case None =>
-        s"$displayEnvironment not reported"
+        s"$displayEnvironment has no reported state"
       case Some(state) =>
         val stateStatus = Option(state.status).getOrElse("").trim.toLowerCase
         if (stateStatus == CDStatus.DeploymentFailed) {
@@ -495,11 +514,109 @@ object CDViews {
           state.artifactId match {
             case Some(id) =>
               val label = artifacts.find(_.artifactId == id).map(artifactLabel).getOrElse(displayArtifactLabel(id, None))
-              s"$displayEnvironment on $label"
+              s"$displayEnvironment is on $label"
             case None =>
-              s"$displayEnvironment no artifact reported"
+              s"$displayEnvironment has no reported artifact"
           }
         }
+    }
+  }
+
+  private def commitCountWord(count: Int): String = if (count == 1) "commit" else "commits"
+
+  private def stateSourceSha(state: CDEnvironmentState, artifacts: Seq[CDArtifact]): Option[String] =
+    state.observedSha.map(_.trim).filter(_.nonEmpty)
+      .orElse(state.artifactId.flatMap(id => artifacts.find(_.artifactId == id).map(_.sourceSha.trim).filter(_.nonEmpty)))
+
+  private def stateMatchesArtifact(
+    state: CDEnvironmentState,
+    artifact: CDArtifact,
+    artifacts: Seq[CDArtifact]
+  ): Boolean = {
+    val sameArtifactId = state.artifactId.contains(artifact.artifactId)
+    val sameSourceSha = stateSourceSha(state, artifacts).exists(_.equalsIgnoreCase(artifact.sourceSha.trim))
+    sameArtifactId || sameSourceSha
+  }
+
+  private def environmentSourceSha(
+    states: Seq[CDEnvironmentState],
+    artifacts: Seq[CDArtifact],
+    environment: String
+  ): Option[String] =
+    states.find(_.environmentKey == environment).flatMap(state => stateSourceSha(state, artifacts))
+
+  private def buildEnvironmentDrift(
+    target: CDTarget,
+    targetEnvironments: Seq[String],
+    states: Seq[CDEnvironmentState],
+    artifacts: Seq[CDArtifact],
+    compare: (String, String) => CDCompare.Result
+  ): EnvironmentDriftView = {
+    if (targetEnvironments.size < 2) {
+      EnvironmentDriftView(
+        label = "Not comparable",
+        detail = Some("Fewer than two environments"),
+        cssClass = LabelDefault,
+        title = "Environment drift requires at least two configured environments"
+      )
+    } else {
+      val lowerEnvironment = targetEnvironments.head
+      val upperEnvironment = targetEnvironments.last
+      val lowerName = capitalizeValue(lowerEnvironment)
+      val upperName = capitalizeValue(upperEnvironment)
+      val lowerSha = environmentSourceSha(states, artifacts, lowerEnvironment)
+      val upperSha = environmentSourceSha(states, artifacts, upperEnvironment)
+      val missing = Seq(
+        if (upperSha.isEmpty) Some(s"$upperName has no reported commit") else None,
+        if (lowerSha.isEmpty) Some(s"$lowerName has no reported commit") else None
+      ).flatten
+      if (missing.nonEmpty) {
+        val detail = missing.mkString("; ")
+        EnvironmentDriftView("Not comparable", Some(detail), LabelDefault, s"Not comparable: $detail")
+      } else {
+        val upper = upperSha.get
+        val lower = lowerSha.get
+        val result =
+          if (upper.equalsIgnoreCase(lower)) CDCompare.Counts(0, 0, lower)
+          else compare(upper, lower)
+        result match {
+          case CDCompare.Counts(0, 0, _) =>
+            EnvironmentDriftView(
+              s"$upperName matches $lowerName",
+              None,
+              LabelSuccess,
+              s"$upperName and $lowerName are on the same source commit"
+            )
+          case CDCompare.Counts(0, behind, _) =>
+            val label = s"$upperName is $behind ${commitCountWord(behind)} behind $lowerName"
+            EnvironmentDriftView(label, None, LabelWarning, label)
+          case CDCompare.Counts(ahead, 0, _) =>
+            val label = s"$upperName is $ahead ${commitCountWord(ahead)} ahead of $lowerName"
+            EnvironmentDriftView(label, None, LabelInfo, label)
+          case CDCompare.Counts(ahead, behind, _) =>
+            val detail = s"$ahead ${commitCountWord(ahead)} ahead, $behind ${commitCountWord(behind)} behind"
+            EnvironmentDriftView(
+              s"$upperName and $lowerName diverged",
+              Some(detail),
+              LabelWarning,
+              s"$upperName and $lowerName diverged ($detail)"
+            )
+          case CDCompare.Diverged(_) =>
+            EnvironmentDriftView(
+              s"$upperName and $lowerName diverged",
+              Some("no common history"),
+              LabelWarning,
+              s"$upperName and $lowerName diverged (no common history)"
+            )
+          case CDCompare.Unknown =>
+            EnvironmentDriftView(
+              "Not comparable",
+              Some("commits could not be compared"),
+              LabelDefault,
+              s"Not comparable: could not compare $upperName and $lowerName"
+            )
+        }
+      }
     }
   }
 
@@ -513,13 +630,13 @@ object CDViews {
       if (artifact.verificationStatus.trim.toLowerCase == CDStatus.Verified) {
         val deployedTo = targetEnvironments.filter { environment =>
           states.exists(state =>
-            state.environmentKey == environment && state.artifactId.contains(artifact.artifactId)
+            state.environmentKey == environment && stateMatchesArtifact(state, artifact, artifacts)
           )
         }
         if (deployedTo.isEmpty) {
           Some("Not reported in any environment")
         } else if (deployedTo.size == targetEnvironments.size) {
-          None
+          Some(s"Deployed to ${displayEnvironments(targetEnvironments)}")
         } else {
           val others = targetEnvironments.filterNot(deployedTo.contains)
           Some(others.map(environment => rolloutEnvironmentDetail(environment, states, artifacts)).mkString(", "))
@@ -533,7 +650,8 @@ object CDViews {
   private def targetStatus(
     latest: Option[CDArtifact],
     targetEnvironments: Seq[String],
-    states: Seq[CDEnvironmentState]
+    states: Seq[CDEnvironmentState],
+    artifacts: Seq[CDArtifact]
   ): (String, String) = {
     latest match {
       case Some(artifact) =>
@@ -541,19 +659,19 @@ object CDViews {
           case CDStatus.Verified =>
             val deployedTo = targetEnvironments.filter { environment =>
               states.exists(state =>
-                state.environmentKey == environment && state.artifactId.contains(artifact.artifactId)
+                state.environmentKey == environment && stateMatchesArtifact(state, artifact, artifacts)
               )
             }
             if (deployedTo.isEmpty) {
               ("Verified candidate available", LabelInfo)
             } else if (deployedTo.size == targetEnvironments.size) {
-              ("Latest artifact deployed to all environments", LabelSuccess)
+              ("Newest artifact deployed to all environments", LabelSuccess)
             } else {
-              (s"Latest artifact deployed to ${deployedTo.mkString(", ")} only", LabelInfo)
+              (s"Newest artifact deployed to ${deployedTo.mkString(", ")} only", LabelInfo)
             }
-          case CDStatus.VerificationFailed => ("Latest artifact failed verification", LabelDanger)
-          case CDStatus.VerificationPending => ("Verification pending", LabelWarning)
-          case _ => ("Verification unknown", LabelDefault)
+          case CDStatus.VerificationFailed => ("Newest artifact failed verification", LabelDanger)
+          case CDStatus.VerificationPending => ("Newest artifact verification pending", LabelWarning)
+          case _ => ("Newest artifact verification unknown", LabelDefault)
         }
       case None =>
         val relevant = states.filter(s => targetEnvironments.contains(s.environmentKey))
@@ -734,16 +852,16 @@ object CDViews {
     val label = Option(statusLabel).getOrElse("").trim
     label match {
       case "Verified candidate available" => "Verified candidate"
-      case "Latest artifact deployed to all environments" => "All environments"
-      case "Latest artifact failed verification" => "Verification failed"
-      case "Verification pending" => "Verification pending"
-      case "Verification unknown" => "Verification unknown"
+      case "Newest artifact deployed to all environments" => "All environments"
+      case "Newest artifact failed verification" => "Verification failed"
+      case "Newest artifact verification pending" => "Verification pending"
+      case "Newest artifact verification unknown" => "Verification unknown"
       case "Deployment failed" => "Deployment failed"
       case "Environments deployed" => "Deployed"
       case "State reported" => "State reported"
       case "Unknown" => "Unknown"
-      case _ if label.startsWith("Latest artifact deployed to ") && label.endsWith(" only") =>
-        val environments = label.stripPrefix("Latest artifact deployed to ").stripSuffix(" only")
+      case _ if label.startsWith("Newest artifact deployed to ") && label.endsWith(" only") =>
+        val environments = label.stripPrefix("Newest artifact deployed to ").stripSuffix(" only")
         val pretty = environments.split(",").iterator.map(_.trim).filter(_.nonEmpty)
           .map(value => if (value.isEmpty) value else s"${value.head.toUpper}${value.tail}")
           .mkString(", ")

@@ -5,7 +5,7 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Automated tests
 
-- Unit/H2 suite: **79 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
+- Unit/H2 suite: **86 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
   dependencies use Testcontainers 1.21.4 (Docker API 1.44-compatible) with `testcontainers-scala`
   0.43.0.
 - Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
@@ -19,8 +19,26 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.9**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.10**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.10
+
+- **Drift/wording + isolation + token regression smoke (14 checks):** overview renders
+  `Newest artifact`, `Newest artifact rollout` and `Environment drift` headers; explicit branch
+  drift text (`Matches branch staging`, `1 commit behind branch staging`) with tooltips; explicit
+  verification label (`Verified`) in the newest-artifact column; `Environment drift` shows
+  `Production is 1 commit behind Sandpit` before promotion and `Production matches Sandpit` after
+  manual promotion; FE shows `Not comparable` + `Production has no reported commit`.
+- Rollout detail wording: `Production is on v2.0.4`, `Production has no reported state`, and after
+  promotion `All environments` + `Deployed to sandpit and production`; FE remains `Sandpit only` +
+  `Production has no reported state`; target pages show `State reported`, branch drift and
+  environment drift; cross-target isolation from 0.4.9 still passes.
+- Unit tests (86 total) cover branch labels, `CDCompare.Diverged`, memoized compare invocation
+  counts, same-SHA/different-artifact-ID matching, ahead/behind/diverged/not-comparable environment
+  drift, newest unverified vs older verified artifact behavior, and the SQL projection for the
+  deployment logs list omitting `LOG_OUTPUT` (verified via Slick statement SQL); run/worker/token
+  checks continue to pass.
 
 ### 0.4.9
 

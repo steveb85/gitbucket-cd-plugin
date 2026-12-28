@@ -136,9 +136,31 @@ trait CDService { self: AccountService with RepositoryService =>
     val cores = CDRuns
       .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
       .list
-    val details = CDRunDetails
-      .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
+    // Lightweight list projection: do not load the potentially huge LOG_OUTPUT column.
+    val details = CDService
+      .runDetailSummariesQuery(userName, repositoryName)
       .list
+      .map { summary =>
+        CDRunDetail(
+          userName = summary.userName,
+          repositoryName = summary.repositoryName,
+          runNumber = summary.runNumber,
+          pullRequestTitle = summary.pullRequestTitle,
+          pullRequestTargetBranch = summary.pullRequestTargetBranch,
+          releaseName = summary.releaseName,
+          reason = summary.reason,
+          executorType = "",
+          executorValue = "",
+          requiredContexts = None,
+          postStatus = false,
+          queuedTime = summary.queuedTime,
+          startTime = summary.startTime,
+          endTime = summary.endTime,
+          exitCode = None,
+          logOutput = None,
+          retryOfRunNumber = summary.retryOfRunNumber
+        )
+      }
       .map(detail => detail.runNumber -> detail)
       .toMap
     cores.flatMap(core => details.get(core.runNumber).map(detail => CDRun.join(core, detail)))
@@ -434,4 +456,12 @@ trait CDService { self: AccountService with RepositoryService =>
     CDTargetEnvironments.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
     CDTargets.filter(t => predicate(t.userName, t.repositoryName)).map(_.repositoryName).update(newRepositoryName)
   }
+}
+
+object CDService {
+
+  /** Projection used by the deployment logs list; deliberately omits CD_RUN_DETAIL.LOG_OUTPUT. */
+  def runDetailSummariesQuery(userName: String, repositoryName: String) =
+    CDRunDetailSummaries
+      .filter(t => t.userName === userName.bind && t.repositoryName === repositoryName.bind)
 }

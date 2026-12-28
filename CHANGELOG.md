@@ -3,6 +3,47 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.10] - 2026-12-28
+
+### Added
+
+- Overview **Environment drift** column and target detail header summary comparing the last
+  configured environment with the first (e.g. production vs sandpit) using resolved source commits
+  rather than artifact IDs: `Production matches Sandpit`, `Production is N commits behind Sandpit`,
+  `Production is N commits ahead of Sandpit`, `Production and Sandpit diverged`, or
+  `Not comparable` with the reason (missing state/commit, fewer than two environments).
+- Environment drift handles both ahead+behind divergence and unrelated histories (`CDCompare.Diverged`).
+
+### Changed
+
+- Branch drift is explicit and visible as text: `Matches branch X`, `N commits behind branch X`,
+  `N commits ahead of branch X`, `N commits ahead, M commits behind branch X`, or
+  `Diverged from branch X` (tooltips remain available).
+- Overview artifact column renamed **Newest artifact** with a visible text verification label
+  (`Verified`/`Failed`/`Pending`); rollout column renamed **Newest artifact rollout** and uses
+  explicit wording such as `Production is on v2.0.2`, `Production has no reported state`,
+  `Deployed to sandpit and production`. Rollout matching now also considers matching source SHAs
+  (not only artifact IDs), and an unverified newest artifact does not borrow an older verified
+  artifact's rollout.
+- Timestamps clarify their source: overview/target cards say **State reported**, operations table
+  says **Requested**, run list says **Queued**; artifact/run timeline labels remain explicit.
+- Target detail/verification/candidate bubbles show verification text labels alongside icons.
+
+### Performance
+
+- `CDCompare` results are memoized per rendered page/request in `CDController` (branch drift,
+  environment drift and row comparisons share the cache).
+- Deployment logs list (`loadCDRuns`) uses a lightweight `CD_RUN_DETAIL` projection excluding
+  `LOG_OUTPUT`; single-run pages still load the full log. `CDRunNumberGenerator` now queries only
+  `CD_RUN.RUN_NUMBER` instead of loading full runs.
+
+### Tests
+
+- Added tests for same source SHA with different artifact IDs, ahead/behind/diverged/not-comparable
+  environment drift, newest unverified vs older verified artifact behavior, branch drift labels,
+  memoized compare invocation counts and SQL projection omitting `LOG_OUTPUT`.
+- No database migration or API changes.
+
 ## [0.4.9] - 2026-12-28
 
 ### Fixed

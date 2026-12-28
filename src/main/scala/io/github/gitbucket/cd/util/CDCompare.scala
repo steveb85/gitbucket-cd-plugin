@@ -25,10 +25,25 @@ object CDCompare {
 
   case class Counts(ahead: Int, behind: Int, integrationRef: String) extends Result {
     override def label: String = (ahead, behind) match {
-      case (0, 0) => s"Matches $integrationRef"
-      case (a, 0) => s"$a ahead of $integrationRef"
-      case (0, b) => s"$b behind $integrationRef"
-      case (a, b) => s"$a ahead, $b behind $integrationRef"
+      case (0, 0) => s"Matches branch $integrationRef"
+      case (a, 0) => s"$a ${commitWord(a)} ahead of branch $integrationRef"
+      case (0, b) => s"$b ${commitWord(b)} behind branch $integrationRef"
+      case (a, b) => s"$a ${commitWord(a)} ahead, $b ${commitWord(b)} behind branch $integrationRef"
+    }
+  }
+
+  case class Diverged(integrationRef: String) extends Result {
+    override val label: String = s"Diverged from branch $integrationRef"
+  }
+
+  private def commitWord(count: Int): String = if (count == 1) "commit" else "commits"
+
+  /** Memoize comparison results for the lifetime of one rendered page/request. */
+  def memoized(compare: (String, String) => Result): (String, String) => Result = {
+    val cache = scala.collection.mutable.HashMap.empty[(String, String), Result]
+    (sha: String, ref: String) => {
+      val key = (Option(sha).getOrElse("").trim, Option(ref).getOrElse("").trim)
+      cache.getOrElseUpdate(key, compare(key._1, key._2))
     }
   }
 
@@ -56,7 +71,7 @@ object CDCompare {
                 val deployedCommit = walk.parseCommit(deployed)
                 val integrationCommit = walk.parseCommit(integration)
                 if (!haveCommonCommit(walk, deployedCommit, integrationCommit)) {
-                  Unknown
+                  Diverged(ref)
                 } else {
                   val ahead = countCommits(walk, deployedCommit, integrationCommit)
                   val behind = countCommits(walk, integrationCommit, deployedCommit)
