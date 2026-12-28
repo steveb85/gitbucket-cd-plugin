@@ -3,6 +3,16 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.12] - 2026-12-28
+
+### Changed
+
+- Submitting **Promote**, **Rollback** or **Deploy** from the target page now redirects to the
+  newly queued deployment run's log page (like Retry already did), keeping the queued operation
+  flash message visible so the user immediately sees queued/running status and live log output.
+  Validation errors, permission errors and replayed operations without a run still redirect back to
+  the target page. API behavior is unchanged.
+
 ## [0.4.11] - 2026-12-28
 
 ### Performance

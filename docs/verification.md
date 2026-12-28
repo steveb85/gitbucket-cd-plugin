@@ -19,8 +19,18 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.11**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.12**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.12
+
+- **Manual action redirect smoke (14 checks):** submitting the target page's Promote form posts to
+  `/root/smoke/deployments/core-be/actions` and returns `302` with `Location` pointing to the new
+  `/root/smoke/deployments/runs/4` page; the run page shows the queued operation flash message
+  (`Operation web-promote-run4 queued for production (run #4)`), then runs and succeeds with
+  `manual_state_reported=ok`. All 0.4.10/0.4.11 UI, environment-drift, cross-target isolation,
+  token-cleanup and worker checks continue to pass.
+- Unit suite remains **87 tests** passing.
 
 ### 0.4.11
 

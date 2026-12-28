@@ -42,7 +42,8 @@ class Plugin extends gitbucket.core.plugin.Plugin {
     new Version("0.4.8"),
     new Version("0.4.9"),
     new Version("0.4.10"),
-    new Version("0.4.11")
+    new Version("0.4.11"),
+    new Version("0.4.12")
   )
 
   override val anonymousAccessiblePaths: Seq[String] = Seq("/api/cd/v1")

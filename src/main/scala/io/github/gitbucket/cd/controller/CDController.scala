@@ -170,6 +170,7 @@ class CDController extends ControllerBase
     val redirectUrl =
       if (targetExists) targetUrl(repository, targetKey)
       else s"${context.path}/${repository.owner}/${repository.name}/deployments"
+    var nextRedirect = redirectUrl
 
     context.loginAccount match {
       case Some(account) if canManualAction(repository) =>
@@ -206,13 +207,16 @@ class CDController extends ControllerBase
               if (result.replayed) s"Operation ${result.operation.operationId} was already requested."
               else s"Operation ${result.operation.operationId} queued for $environment$runSuffix."
             )
+            result.run.foreach { run =>
+              nextRedirect = runUrl(repository, run.runNumber)
+            }
         }
       case Some(_) =>
         flash.update("error", "You do not have permission to request deployment actions.")
       case None =>
         flash.update("error", "Authentication is required to request deployment actions.")
     }
-    redirect(redirectUrl)
+    redirect(nextRedirect)
   })
 
   post("/:owner/:repository/deployments/:target/operations/:operationId/cancel")(referrersOnly { repository =>
