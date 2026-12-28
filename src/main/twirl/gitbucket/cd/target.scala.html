@@ -31,7 +31,9 @@
               @detail.target.displayName
               <span class="muted" style="font-size: 14px;"><code>@detail.target.targetKey</code></span>
             </h4>
-            <div class="muted">Integration ref: <code>@detail.target.integrationRef</code></div>
+            <div class="muted">
+              <i class="octicon octicon-git-branch"></i> Integration ref: <code>@detail.target.integrationRef</code>
+            </div>
             @for(description <- detail.target.description.map(_.trim).filter(_.nonEmpty)){
               <div class="muted" style="margin-top: 4px;">@description</div>
             }
@@ -46,10 +48,19 @@
       </div>
     </div>
 
-    <p class="muted">
-      A verified artifact is not a deployment: each environment below shows only state reported by the configured
-      CD script. Promote/Rollback queues a manual run of that script; the plugin never runs deployment commands itself.
+    <p class="muted" style="margin-bottom: 4px;">
+      State is reported by the CD script. Promote/Rollback queues a manual run of that script; the plugin never runs
+      deployment commands itself.
     </p>
+    <details class="muted" style="margin-bottom: 8px;">
+      <summary style="cursor: pointer;">How to read this</summary>
+      <p style="margin-top: 4px; margin-bottom: 0;">
+        A verified artifact is not a deployment: each environment shows only reported state. Icons show
+        <strong>Health</strong> (reported by the script), <strong>Checks</strong> (verification status of the
+        deployed artifact) and drift <strong>vs the integration ref</strong> (commit graph, not an affected-app
+        count). Hover an icon for its exact value. Latest recorded operation shows manual/reported operations only.
+      </p>
+    </details>
 
     @if(canManualActions && !cdConfigured){
       <div class="alert alert-info">CD is not configured for this repository. Configure the deployment script in Settings → Deployments before requesting manual actions.</div>
@@ -63,28 +74,33 @@
         @for(env <- detail.environments){
           <div class="col-md-6">
             <div class="panel panel-default">
-              <div class="panel-heading">
+              <div class="panel-heading clearfix">
                 <strong>@env.environment</strong>
+                <span class="pull-right label @env.statusClass" title="Environment state reported by the CD script">
+                  <i class="octicon @CDViews.environmentStatusIcon(env.statusLabel)" style="color: inherit;"></i> @env.statusLabel
+                </span>
               </div>
               <div class="panel-body">
                 @if(!env.isKnown){
-                  <p style="margin-bottom: 8px;">
-                    <span class="label @env.statusClass" title="Environment state reported by the CD script">@env.statusLabel</span>
-                  </p>
                   <p class="muted" style="margin-bottom: 8px;">No deployment state has been reported for this environment yet.</p>
                 } else {
                   <div style="margin-bottom: 8px; white-space: normal;">
-                    <span class="label @env.statusClass" title="Environment state reported by the CD script">@env.statusLabel</span>
                     @for(css <- env.healthClass; health <- env.healthLabel){
-                      <span class="label @css" title="Health reported by the CD script">Health: @health</span>
+                      <span class="@CDViews.iconTextClass(css)" style="margin-right: 8px;" title="Health: @health" aria-label="Health: @health">
+                        <i class="octicon @CDViews.healthIcon(health)" style="color: inherit;"></i><span class="sr-only">Health: @health</span>
+                      </span>
                     }
                     @for(label <- env.verificationLabel; css <- env.verificationClass){
-                      <span class="label @css" title="Verification status of the deployed artifact">Checks: @label</span>
+                      <span class="@CDViews.iconTextClass(css)" style="margin-right: 8px;" title="Checks: @label" aria-label="Checks: @label">
+                        <i class="octicon @CDViews.verificationIcon(label)" style="color: inherit;"></i><span class="sr-only">Checks: @label</span>
+                      </span>
                     }
-                    <span class="label @env.comparisonClass" title="Commit graph comparison with integration ref @detail.target.integrationRef; not an affected-app count">vs @detail.target.integrationRef: @env.comparisonLabel</span>
+                    <span class="@CDViews.iconTextClass(env.comparisonClass)" title="vs @detail.target.integrationRef: @env.comparisonLabel" aria-label="vs @detail.target.integrationRef: @env.comparisonLabel">
+                      <i class="octicon @CDViews.comparisonIcon(env.comparisonLabel)" style="color: inherit;"></i><span class="sr-only">vs @detail.target.integrationRef: @env.comparisonLabel</span>
+                    </span>
                   </div>
                   <dl class="dl-horizontal" style="margin-bottom: 0;">
-                    <dt>Deployed artifact</dt>
+                    <dt>Artifact</dt>
                     <dd>
                       @env.artifactLabel match {
                         case Some(label) => {
@@ -98,7 +114,7 @@
                         }
                       }
                     </dd>
-                    <dt>Observed commit</dt>
+                    <dt>Commit</dt>
                     <dd>
                       @env.shortSha match {
                         case Some(shortSha) => {
@@ -123,7 +139,7 @@
                     <dd>
                       @env.observedAt match {
                         case Some(date) => {
-                          <span title="@datetime(date)">@datetimeAgo(date)</span>
+                          <time datetime="@CDViews.isoInstant(date)" title="@datetime(date)">@datetime(date) <span class="muted">(@datetimeAgo(date))</span></time>
                         }
                         case None => {
                           <span class="muted">Unknown</span>
@@ -147,6 +163,31 @@
                   </dl>
                   @for(note <- env.note){
                     <div class="muted" style="margin-top: 6px;">@note</div>
+                  }
+                }
+
+                @defining(detail.operations.filter(_.environment == env.environment).headOption){ latestOp =>
+                  @for(op <- latestOp){
+                    <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee;">
+                      <div class="muted">Latest recorded operation</div>
+                      <div>
+                        <span class="label @op.statusClass" title="@op.statusLabel">
+                          <i class="octicon @CDViews.operationStatusIcon(op.statusLabel)" style="color: inherit;"></i> @op.statusLabel
+                        </span>
+                        <span>@op.kindLabel</span>
+                        @for(label <- op.requestedArtifactLabel){
+                          <strong>@label</strong>
+                        }
+                        <span class="muted">by @op.actor</span>
+                        @for(runNumber <- op.runNumber){
+                          · <a href="@url(repository)/deployments/runs/@runNumber">Run #@runNumber</a>
+                        }
+                        · <a href="#operation-@op.id">details</a>
+                      </div>
+                      <div class="muted" style="font-size: 12px;">
+                        <time datetime="@CDViews.isoInstant(op.requestedAt)" title="@datetime(op.requestedAt)">@datetime(op.requestedAt) <span class="muted">(@datetimeAgo(op.requestedAt))</span></time>
+                      </div>
+                    </div>
                   }
                 }
 
@@ -178,19 +219,32 @@
                             <label style="display: block; font-weight: normal; margin-bottom: 6px; cursor: pointer;">
                               <input type="radio" name="artifact" value="@artifact.artifactId"@if(index == 0){ checked}/>
                               <strong>@artifact.label</strong>
-                              <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
+                              <span class="@CDViews.iconTextClass(artifact.verificationClass)" style="margin-left: 4px;" title="@artifact.verificationLabel" aria-label="Verification: @artifact.verificationLabel">
+                                <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i><span class="sr-only">@artifact.verificationLabel</span>
+                              </span>
                               @if(artifact.deployedIn.contains(env.environment)){
                                 <span class="label label-info">Reported here</span>
                               }
                               <div class="muted monospace" style="margin-left: 20px;" title="@artifact.artifactId">@artifact.compactId · commit @artifact.shortSha</div>
                               <div class="muted" style="margin-left: 20px;">
-                                @if(artifact.verifications.nonEmpty){
-                                  @artifact.verifications.size verification record(s)
-                                } else {
-                                  no evidence rows
+                                @for(summary <- artifact.verificationSummary.filter(_.trim.nonEmpty)){
+                                  <span>@summary</span> ·
                                 }
-                                @if(artifact.buildId.isDefined){
-                                  · build @artifact.buildId.get
+                                @artifact.verifiedAt match {
+                                  case Some(date) => {
+                                    <span>verified <time datetime="@CDViews.isoInstant(date)" title="@datetime(date)">@datetime(date) <span class="muted">(@datetimeAgo(date))</span></time></span>
+                                  }
+                                  case None => {}
+                                }
+                                @artifact.buildUrl match {
+                                  case Some(link) => {
+                                    <span>· <a href="@link" target="_blank" rel="noopener noreferrer">@artifact.buildId.getOrElse("build log")</a></span>
+                                  }
+                                  case None => {
+                                    @for(buildId <- artifact.buildId){
+                                      <span>· build <span class="monospace">@buildId</span></span>
+                                    }
+                                  }
                                 }
                               </div>
                             </label>
@@ -250,13 +304,17 @@
                 <a href="@url(repository)/commit/@artifact.sourceSha" class="monospace" title="@artifact.sourceSha">@artifact.shortSha</a>
               </td>
               <td>
-                <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
+                <span class="@CDViews.iconTextClass(artifact.verificationClass)" title="@artifact.verificationLabel" aria-label="Verification: @artifact.verificationLabel">
+                  <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i><span class="sr-only">@artifact.verificationLabel</span>
+                </span>
                 @for(summary <- artifact.verificationSummary.filter(_.trim.nonEmpty)){
                   <div class="muted">@summary</div>
                 }
                 @artifact.verifiedAt match {
                   case Some(date) => {
-                    <div class="muted">verified <span title="@datetime(date)">@datetimeAgo(date)</span></div>
+                    <div class="muted" style="font-size: 12px;">
+                      verified <time datetime="@CDViews.isoInstant(date)" title="@datetime(date)">@datetime(date) <span class="muted">(@datetimeAgo(date))</span></time>
+                    </div>
                   }
                   case None => {}
                 }
@@ -266,7 +324,9 @@
                     <ul style="margin-bottom: 0; padding-left: 18px;">
                       @for(v <- artifact.verifications){
                         <li>
-                          <span class="label @v.statusClass">@v.statusLabel</span>
+                          <span class="@CDViews.iconTextClass(v.statusClass)" title="@v.statusLabel" aria-label="@v.statusLabel">
+                            <i class="octicon @CDViews.verificationIcon(v.statusLabel)" style="color: inherit;"></i><span class="sr-only">@v.statusLabel</span>
+                          </span>
                           @for(suite <- v.suite){
                             <span>@suite</span>
                           }
@@ -274,7 +334,7 @@
                             <span class="muted">&mdash; @summary</span>
                           }
                           @for(date <- v.completedAt){
-                            <span class="muted">(<span title="@datetime(date)">@datetimeAgo(date)</span>)</span>
+                            <span class="muted">(<time datetime="@CDViews.isoInstant(date)" title="@datetime(date)">@datetime(date) <span class="muted">(@datetimeAgo(date))</span></time>)</span>
                           }
                         </li>
                       }
@@ -316,7 +376,7 @@
                 }
               </td>
               <td>
-                <span title="@datetime(artifact.createdAt)">@datetimeAgo(artifact.createdAt)</span>
+                <time datetime="@CDViews.isoInstant(artifact.createdAt)" title="@datetime(artifact.createdAt)">@datetime(artifact.createdAt) <span class="muted">(@datetimeAgo(artifact.createdAt))</span></time>
               </td>
             </tr>
           }
@@ -344,12 +404,18 @@
         </thead>
         <tbody>
           @for(op <- detail.operations){
-            <tr>
+            <tr id="operation-@op.id">
               <td><span class="monospace" title="@op.id">@op.shortId</span></td>
-              <td><span title="@datetime(op.requestedAt)">@datetimeAgo(op.requestedAt)</span></td>
+              <td>
+                <time datetime="@CDViews.isoInstant(op.requestedAt)" title="@datetime(op.requestedAt)">@datetime(op.requestedAt) <span class="muted">(@datetimeAgo(op.requestedAt))</span></time>
+              </td>
               <td>@op.environment</td>
               <td>@op.kindLabel</td>
-              <td><span class="label @op.statusClass">@op.statusLabel</span></td>
+              <td>
+                <span class="label @op.statusClass" title="@op.statusLabel">
+                  <i class="octicon @CDViews.operationStatusIcon(op.statusLabel)" style="color: inherit;"></i> @op.statusLabel
+                </span>
+              </td>
               <td>
                 @op.requestedArtifactLabel match {
                   case Some(label) => {

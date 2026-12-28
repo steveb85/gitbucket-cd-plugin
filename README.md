@@ -42,7 +42,7 @@ Requirements:
 
 Install:
 
-1. Download `gitbucket-cd-plugin-0.4.7.jar` from
+1. Download `gitbucket-cd-plugin-0.4.8.jar` from
    [the releases page](https://github.com/steveb85/gitbucket-cd-plugin/releases).
 2. Copy the JAR into `GITBUCKET_HOME/plugins/`. If using the CI plugin too, copy
    `gitbucket-ci-plugin-1.13.5.jar` alongside it.
@@ -69,7 +69,7 @@ Install:
 
 | Plugin version | GitBucket version | Notes |
 |----------------|-------------------|-------|
-| 0.4.x (current 0.4.7) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
+| 0.4.x (current 0.4.8) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
 
 See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/verification.md](docs/verification.md)
 for the test/smoke coverage recorded for each release.
@@ -235,19 +235,30 @@ detail) and **Deployment logs** (`/deployments/runs`, run history and logs). Eac
 its own menu entry.
 
 - `/:owner/:repository/deployments` — **Deployments** overview matrix: release labels primary,
-  compact artifact IDs/commits, per-environment badges for reported state, health, checks and
-  commit drift vs the integration ref, latest reported artifact and target status.
+  compact artifact IDs/commits, reported state pills plus colored Octicon fact icons (health,
+  checks, commit drift vs the integration ref) with tooltips/accessible labels, latest reported
+  artifact and compact target status. Explanations and the legend live under a collapsed
+  **“How to read this”** block.
 - `/:owner/:repository/deployments/:target` — target/environment cards with deployed/previous
-  artifact, four fact badges, observed commit/time, candidate artifact chooser and Promote/Rollback
-  actions, compact artifact/verification history with collapsed evidence, and compact operation
-  history.
+  artifact, fact icons, observed commit and absolute+relative time, latest recorded operation (with
+  run link when present), candidate artifact chooser showing verification summary/verified time/build
+  link, Promote/Rollback actions, compact artifact/verification history with collapsed evidence,
+  and compact operation history.
 - `/:owner/:repository/deployments/runs` — **Deployment logs** page: Build-style run history with
-  badges, trigger/action, branch/PR/release, commit, target/environment, actor, timing,
-  logs/cancel/retry and `retry of #N`.
-- `/:owner/:repository/deployments/runs/:runNumber` — Build-style run summary with badge and dark
-  deployment log, live polling while waiting/queued/running, cancel for active authorized users,
-  Retry for failed automated runs, and a link to Promote/Rollback for failed manual runs. Breadcrumb
-  is `Deployment logs > #N`.
+  status/trigger icons, badges, commit subject and author, branch/PR title/release name, target
+  links, artifact/reason context, absolute+relative timestamps, duration, logs/cancel/retry and
+  `retry of #N`.
+- `/:owner/:repository/deployments/runs/:runNumber` — human-readable run summary (trigger event,
+  PR title/target branch, release or manual action reason), commit subject/author, target and
+  history links, queued/started/finished timeline with absolute+relative timestamps and duration,
+  dark deployment log with live polling while waiting/queued/running, cancel for active authorized
+  users, Retry for failed automated runs, and a link to Promote/Rollback for failed manual runs.
+  Breadcrumb is `Deployment logs > #N`.
+
+Timestamps use `<time datetime="...">` with the full date/time plus relative age; icons always have
+a `title`/`aria-label` and screen-reader text so color is not the only signal. Run context uses
+only data already stored on the run (commit message/author, PR id/title/target branch, release
+tag/name, target/environment/artifact, manual reason); PR bodies/comments are not captured.
 
 ![Run detail and log](docs/images/run-log.png)
 
@@ -445,11 +456,11 @@ CD_URL="$CD_API_URL" CD_SERVICE_TOKEN="$CD_REPORT_TOKEN" \
 
 ## Coexistence with the CI plugin
 
-| | CI plugin (1.13.5) | CD plugin (0.4.7) |
+| | CI plugin (1.13.5) | CD plugin (0.4.8) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.7.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.8.jar` |
 | Tables | `CI_*` | `CD_*` |
 | Repository menu | Build (`/build`) | Deployments (`/deployments`), Deployment logs (`/deployments/runs`) |
 | Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
@@ -471,7 +482,7 @@ because CD workspaces are checked out with a native `git` process rather than JG
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.4.7.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.8.jar
 ```
 
 Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip them with:
@@ -487,6 +498,12 @@ GitHub Actions runs `sbt test` and `sbt assembly` on Java 17 and 25. See
 
 See [CHANGELOG.md](CHANGELOG.md).
 
+- **0.4.8** — UI clarity pass: colored Octicon fact icons with tooltips replace repeated
+  health/checks/drift text badges, explanatory text moves into collapsed **How to read this**
+  blocks, timestamps show absolute date/time plus relative age, run list/detail show commit subject
+  and author, PR title/target branch, release name, manual reason, trigger icons and a
+  queued/started/finished timeline, and target cards show the latest recorded operation with run
+  link plus richer candidate artifact details. No schema or API changes.
 - **0.4.7** — temporary per-run report tokens are deleted when the run ends (success, failure,
   cancel or recovery) instead of remaining as `Revoked` rows; manual service tokens are unchanged.
   `run:` token labels are reserved, and the 0.4.7 migration clears legacy run tokens.

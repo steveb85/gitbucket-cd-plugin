@@ -5,7 +5,7 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Automated tests
 
-- Unit/H2 suite: **74 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
+- Unit/H2 suite: **77 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
   dependencies use Testcontainers 1.21.4 (Docker API 1.44-compatible) with `testcontainers-scala`
   0.43.0.
 - Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
@@ -19,8 +19,32 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.7**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.8**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.8
+
+- **UI clarity + token regression smoke (12 checks):** overview renders compact `Sandpit only`
+  status before promotion and `All environments` after it, octicons for check/heart/verified/compare,
+  `<time datetime>` absolute+relative timestamps, collapsed `How to read this`, and tooltips for
+  health/checks/drift instead of verbose badge labels/prefixes.
+- Target page renders fact icons with accessible tooltips, artifact verification `42 passed`,
+  verified/build-7 candidate details, `Reported here`, `<time>` timestamps, no
+  `verification record(s)` wording, and no latest recorded operation before a manual action. After
+  a manual promote of `v2.0.5` to production (run #4), the production card shows **Latest recorded
+  operation** (`Promote v2.0.5`, `Run #4`) and the operations table anchors; overview shows
+  `All environments`.
+- Runs page shows trigger icons (`octicon-git-commit`, `octicon-rocket`), commit subjects and
+  authors, queued `<time>` timestamps, retry provenance and collapsed help. Run #2 shows retry
+  provenance, commit subject/author, queued/started/finished timeline with absolute+relative times,
+  duration and dark log. Run #4 shows the human summary
+  `Promote core-be → production — UI smoke promotion`, reason, target/env links and artifact.
+- Token regression: failed, successful-retry, canceled and manual runs delete their `run:` tokens
+  (`401` after completion, no `run:` rows in **Admin → CD Tokens**); an active held run's token is
+  accepted while running; manual token remains valid until revoked. Both `gitbucket-cd-worker-*`
+  threads remain alive.
+- Unit tests add icon/color-class/tooltip mapping helpers, compact target status mapping with full
+  tooltip title, and run helpers (commit subject, truncation, human event summaries, ISO instant).
 
 ### 0.4.7
 

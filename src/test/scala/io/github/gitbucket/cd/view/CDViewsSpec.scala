@@ -35,6 +35,59 @@ class CDViewsSpec extends AnyFunSuite {
 
   private val unknownCompare: (String, String) => CDCompare.Result = (_, _) => CDCompare.Unknown
 
+  private def run(
+    triggerType: String = "push",
+    action: String = "deploy",
+    buildBranch: String = "staging",
+    commitMessage: String = "Deploy new build",
+    commitUserName: String = "Alice",
+    pullRequestId: Option[Int] = None,
+    pullRequestTitle: Option[String] = None,
+    pullRequestTargetBranch: Option[String] = None,
+    releaseTag: Option[String] = None,
+    releaseName: Option[String] = None,
+    targetKey: Option[String] = None,
+    environmentKey: Option[String] = None,
+    reason: Option[String] = None
+  ): CDRun =
+    CDRun(
+      userName = "root",
+      repositoryName = "repo",
+      runNumber = 7,
+      triggerType = triggerType,
+      action = action,
+      status = "success",
+      sourceUserName = "root",
+      sourceRepositoryName = "repo",
+      buildBranch = buildBranch,
+      sha = "abcdef1234567890",
+      commitMessage = commitMessage,
+      commitUserName = commitUserName,
+      commitMailAddress = "alice@example.com",
+      commitBeforeSha = None,
+      pullRequestId = pullRequestId,
+      pullRequestTitle = pullRequestTitle,
+      pullRequestTargetBranch = pullRequestTargetBranch,
+      releaseTag = releaseTag,
+      releaseName = releaseName,
+      targetKey = targetKey,
+      environmentKey = environmentKey,
+      artifactId = None,
+      priorArtifactId = None,
+      operationId = None,
+      actor = "root",
+      reason = reason,
+      executorType = "file",
+      executorValue = "scripts/deploy.sh",
+      requiredContexts = Some("gitbucket-ci"),
+      postStatus = true,
+      queuedTime = now,
+      startTime = Some(now),
+      endTime = Some(now),
+      exitCode = Some(0),
+      logOutput = Some("ok")
+    )
+
   test("overview never fabricates state for a target with no reported data") {
     val view = CDViews.overview(
       targets = Seq(target()),
@@ -339,5 +392,86 @@ class CDViewsSpec extends AnyFunSuite {
     assert(view.artifacts.head.buildUrl.isEmpty)
     assert(view.operations.find(_.id == "op-1").flatMap(_.logUrl).contains("https://example.com/log"))
     assert(view.operations.find(_.id == "op-2").flatMap(_.logUrl).isEmpty)
+  }
+
+  test("icon helpers map states, checks, drift and run statuses to bundled octicons and text colors") {
+    assert(CDViews.environmentStatusIcon("Deployed") == "octicon-check")
+    assert(CDViews.environmentStatusIcon("Pending") == "octicon-clock")
+    assert(CDViews.environmentStatusIcon("Failed") == "octicon-x")
+    assert(CDViews.environmentStatusIcon("Rolled back") == "octicon-reply")
+    assert(CDViews.environmentStatusIcon("weird") == "octicon-question")
+    assert(CDViews.healthIcon("Healthy") == "octicon-heart")
+    assert(CDViews.healthIcon("Degraded") == "octicon-alert")
+    assert(CDViews.healthIcon("Unhealthy") == "octicon-alert")
+    assert(CDViews.verificationIcon("Verified") == "octicon-verified")
+    assert(CDViews.verificationIcon("Failed") == "octicon-x")
+    assert(CDViews.verificationIcon("Pending") == "octicon-clock")
+    assert(CDViews.comparisonIcon("3 behind staging") == "octicon-git-compare")
+    assert(CDViews.comparisonIcon("Unknown") == "octicon-question")
+    assert(CDViews.operationStatusIcon("Succeeded") == "octicon-check")
+    assert(CDViews.operationStatusIcon("Canceled") == "octicon-circle-slash")
+    assert(CDViews.runStatusIcon("success") == "octicon-check")
+    assert(CDViews.runStatusIcon("failure") == "octicon-x")
+    assert(CDViews.runStatusIcon("waiting") == "octicon-clock")
+    assert(CDViews.triggerIcon("pull_request") == "octicon-git-pull-request")
+    assert(CDViews.triggerIcon("pull_request_merged") == "octicon-git-merge")
+    assert(CDViews.triggerIcon("release") == "octicon-tag")
+    assert(CDViews.triggerIcon("manual") == "octicon-rocket")
+    assert(CDViews.triggerIcon("push") == "octicon-git-commit")
+    assert(CDViews.iconTextClass(CDViews.LabelSuccess) == "text-success")
+    assert(CDViews.iconTextClass(CDViews.LabelDanger) == "text-danger")
+    assert(CDViews.iconTextClass(CDViews.LabelWarning) == "text-warning")
+    assert(CDViews.iconTextClass(CDViews.LabelInfo) == "text-info")
+    assert(CDViews.iconTextClass(CDViews.LabelDefault) == "text-muted")
+    assert(CDViews.statusIconForClass(CDViews.LabelSuccess) == "octicon-check")
+    assert(CDViews.statusIconForClass(CDViews.LabelDanger) == "octicon-x")
+    assert(CDViews.statusIconForClass(CDViews.LabelDefault) == "octicon-question")
+  }
+
+  test("compact target status labels preserve the full meaning as title") {
+    assert(CDViews.targetStatusShortLabel("Latest artifact deployed to all environments") == "All environments")
+    assert(CDViews.targetStatusShortLabel("Latest artifact deployed to sandpit only") == "Sandpit only")
+    assert(CDViews.targetStatusShortLabel("Latest artifact deployed to sandpit, production only") == "Sandpit, Production only")
+    assert(CDViews.targetStatusShortLabel("Verified candidate available") == "Verified candidate")
+    assert(CDViews.targetStatusShortLabel("Latest artifact failed verification") == "Verification failed")
+    assert(CDViews.targetStatusShortLabel("Deployment failed") == "Deployment failed")
+    assert(CDViews.targetStatusShortLabel("Unknown") == "Unknown")
+    assert(CDViews.targetStatusShortLabel("Custom") == "Custom")
+    val view = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit")),
+      environments = Seq("sandpit"),
+      states = Nil,
+      artifactsByTarget = Map("core-be" -> Seq(artifact())),
+      compare = unknownCompare
+    )
+    val row = view.rows.head
+    assert(row.statusLabel == "Verified candidate available")
+    assert(row.shortStatusLabel == "Verified candidate")
+    assert(row.statusTitle == row.statusLabel)
+  }
+
+  test("run helpers derive commit subject, truncated summaries and human event context") {
+    assert(CDViews.commitSubject(run(commitMessage = "\n  Fix login flow  \n\nMore detail")) == "Fix login flow")
+    assert(CDViews.commitSubject(run(commitMessage = "  ")) == "")
+    assert(CDViews.truncate("1234567890", 6) == "12345…")
+    assert(CDViews.truncate("short", 10) == "short")
+    assert(CDViews.runEventSummary(run(triggerType = "push")) == "staging: Deploy new build")
+    assert(CDViews.runEventSummary(run(
+      triggerType = "pull_request_merged",
+      pullRequestId = Some(12),
+      pullRequestTitle = Some("Fix login flow"),
+      pullRequestTargetBranch = Some("staging")
+    )) == "PR #12 \"Fix login flow\" → staging")
+    assert(CDViews.runEventSummary(run(triggerType = "release", releaseTag = Some("core-fe/v1.2.3"), releaseName = Some("FE release"))) ==
+      "Release core-fe/v1.2.3 — FE release")
+    assert(CDViews.runEventSummary(run(
+      triggerType = "manual",
+      action = "promote",
+      targetKey = Some("core-fe"),
+      environmentKey = Some("production"),
+      reason = Some("promote verified candidate")
+    )) == "Promote core-fe → production — promote verified candidate")
+    assert(CDViews.isoInstant(now) == "2023-11-14T22:13:20Z")
   }
 }

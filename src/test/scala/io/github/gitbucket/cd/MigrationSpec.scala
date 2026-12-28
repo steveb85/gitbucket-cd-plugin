@@ -76,7 +76,7 @@ class MigrationSpec extends AnyFunSuite {
         conn,
         loader,
         new H2Database(),
-        new Module(plugin.pluginId, plugin.versions.dropRight(1).asJava)
+        new Module(plugin.pluginId, plugin.versions.takeWhile(_.getVersion != "0.4.7").asJava)
       )
       Using.resource(conn.createStatement()) { st =>
         st.executeUpdate(

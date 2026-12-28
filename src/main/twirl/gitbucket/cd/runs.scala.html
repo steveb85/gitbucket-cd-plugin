@@ -16,11 +16,16 @@
       </div>
       Deployment logs
     </div>
-    <p class="muted">
-      Every hook-triggered or manual deployment run, with status, context and logs. Hook runs wait for the
-      configured required status checks before executing the script. Retry creates a linked new run for a failed
-      automated run; failed manual runs link to the target Promote/Rollback flow.
+    <p class="muted" style="margin-bottom: 4px;">
+      Hook-triggered and manual deployment runs, with commit context, trigger, target and logs.
     </p>
+    <details class="muted" style="margin-bottom: 8px;">
+      <summary style="cursor: pointer;">How to read this</summary>
+      <p style="margin-top: 4px; margin-bottom: 0;">
+        Hook runs wait for the configured required status checks before executing the script. Retry creates a
+        linked new run for a failed automated run; failed manual runs link to the target Promote/Rollback flow.
+      </p>
+    </details>
     @if(runs.isEmpty){
       <div class="alert alert-info">
         No deployment runs yet.
@@ -30,10 +35,12 @@
         <tbody>
           @for(run <- runs){
             <tr>
-              <td width="250">
+              <td width="230">
                 <a href="@url(repository)/deployments/runs/@run.runNumber" class="strong">#@run.runNumber</a>
-                <span class="muted">by @run.actor at @datetime(run.queuedTime)</span><br>
-                <span class="badge @CDViews.runStatusBadgeClass(run.status)">@CDViews.runStatusLabel(run.status)</span>
+                <span class="muted">by @run.actor</span><br>
+                <span class="badge @CDViews.runStatusBadgeClass(run.status)">
+                  <i class="octicon @CDViews.runStatusIcon(run.status)" style="color: inherit;"></i> @CDViews.runStatusLabel(run.status)
+                </span>
                 @run.retryOfRunNumber match {
                   case Some(original) => {
                     <div class="muted">retry of <a href="@url(repository)/deployments/runs/@original">#@original</a></div>
@@ -41,28 +48,64 @@
                   case None => {}
                 }
               </td>
-              <td width="210">
-                <span>@CDViews.runTriggerLabel(run.triggerType) / @CDViews.runActionLabel(run.action)</span><br>
+              <td width="250">
+                <span>
+                  <i class="octicon @CDViews.triggerIcon(run.triggerType)"></i>
+                  @CDViews.runTriggerLabel(run.triggerType) / @CDViews.runActionLabel(run.action)
+                </span><br>
                 <a href="@url(repository)/commit/@run.sha" class="commit-message monospace" title="@run.sha"><i class="octicon octicon-diff"></i>@run.sha.take(7)</a>
+                @if(CDViews.commitSubject(run).nonEmpty){
+                  <div class="commit-message" title="@run.commitMessage">@CDViews.truncate(CDViews.commitSubject(run), 72)</div>
+                  @if(run.commitUserName.trim.nonEmpty){
+                    <div class="muted">commit by @run.commitUserName</div>
+                  }
+                }
               </td>
               <td>
                 @if(run.pullRequestId.isDefined){
-                  <span>PR #@run.pullRequestId.get</span>
-                  <div class="muted">@run.buildBranch</div>
+                  <div>
+                    <i class="octicon octicon-git-pull-request"></i>
+                    PR <a href="@url(repository)/pull/@run.pullRequestId.get">#@run.pullRequestId.get</a>
+                    @for(title <- run.pullRequestTitle.map(_.trim).filter(_.nonEmpty)){
+                      <span title="@title">@CDViews.truncate(title, 80)</span>
+                    }
+                  </div>
+                  <div class="muted">
+                    @for(target <- run.pullRequestTargetBranch.map(_.trim).filter(_.nonEmpty)){ → <code>@target</code> · }
+                    <span class="monospace">@run.buildBranch</span>
+                  </div>
                 } else if(run.releaseTag.isDefined){
-                  <span>release <code>@run.releaseTag.get</code></span>
-                  <div class="muted">@run.buildBranch</div>
+                  <div>
+                    <i class="octicon octicon-tag"></i>
+                    release <code>@run.releaseTag.get</code>
+                    @for(name <- run.releaseName.map(_.trim).filter(_.nonEmpty)){
+                      <span>— @name</span>
+                    }
+                  </div>
+                  <div class="muted monospace">@run.buildBranch</div>
                 } else {
-                  <span class="monospace">@run.buildBranch</span>
+                  <div><i class="octicon octicon-git-branch"></i> <span class="monospace">@run.buildBranch</span></div>
                 }
                 @run.targetKey match {
                   case Some(target) => {
-                    <div class="muted">target <code>@target</code>@for(env <- run.environmentKey){ / <code>@env</code> }</div>
+                    <div class="muted">
+                      target <a href="@url(repository)/deployments/@target"><code>@target</code></a>
+                      @for(env <- run.environmentKey){ / <code>@env</code> }
+                    </div>
                   }
                   case None => {}
                 }
+                @for(artifact <- run.artifactId){
+                  <div class="muted">artifact <code title="@artifact">@CDViews.compactArtifactId(artifact)</code></div>
+                }
+                @for(reason <- run.reason.map(_.trim).filter(_.nonEmpty)){
+                  <div class="muted" title="@reason">reason: @CDViews.truncate(reason, 80)</div>
+                }
               </td>
-              <td class="text-right">
+              <td class="text-right" width="215">
+                <div class="muted" style="font-size: 12px;">
+                  <time datetime="@CDViews.isoInstant(run.queuedTime)" title="@datetime(run.queuedTime)">@datetime(run.queuedTime)<br><span class="muted">@datetimeAgo(run.queuedTime)</span></time>
+                </div>
                 @run.endTime match {
                   case Some(end) => {
                     <div>@run.startTime.map(start => s"${(end.getTime - start.getTime) / 1000} sec").getOrElse("")</div>

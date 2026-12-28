@@ -3,6 +3,7 @@
   isOwner: Boolean,
   canManualActions: Boolean)(implicit context: gitbucket.core.controller.Context)
 @import gitbucket.core.view.helpers._
+@import io.github.gitbucket.cd.view.CDViews
 @gitbucket.core.html.main(s"Deployments - ${repository.owner}/${repository.name}", Some(repository)) {
   @gitbucket.core.html.menu("deployments", repository) {
     <div class="head" style="height: 24px;">
@@ -18,13 +19,8 @@
       </div>
       Deployments / Overview
     </div>
-    <p class="muted">
-      Read-only deployment overview. A verified artifact is not a deployment: each environment shows only state
-      reported by the CD script. <strong>Badges</strong> show separate facts: environment state (Deployed / Pending /
-      Failed / Rolled back / Unknown), <strong>Health</strong> as reported by the script, <strong>Checks</strong>
-      (verification status of the deployed artifact), and <strong>vs &lt;integration ref&gt;</strong> commit drift
-      from the repository commit graph (not an affected-application count). <strong>Latest reported artifact</strong>
-      is the newest verified artifact registered for the target, not necessarily what is deployed.
+    <p class="muted" style="margin-bottom: 8px;">
+      Current deployment state per target and environment, as reported by the CD script.
     </p>
     @if(overview.rows.isEmpty){
       <div class="alert alert-info">
@@ -41,7 +37,7 @@
             @for(environment <- overview.environments){
               <th style="min-width: 190px;">@environment</th>
             }
-            <th style="min-width: 180px;">Latest reported artifact</th>
+            <th style="min-width: 180px;">Latest artifact</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -51,27 +47,35 @@
               <td>
                 <a href="@url(repository)/deployments/@row.target.targetKey" class="strong">@row.target.displayName</a>
                 <div class="muted"><code>@row.target.targetKey</code></div>
-                <div class="muted">integration ref: <code>@row.target.integrationRef</code></div>
+                <div class="muted" title="Integration ref"><i class="octicon octicon-git-branch"></i> <code>@row.target.integrationRef</code></div>
               </td>
               @for(cell <- row.cells){
                 <td>
                   @if(!cell.configured){
                     <span class="muted">&mdash;</span>
                   } else if(!cell.isKnown){
-                    <span class="label @cell.statusClass">@cell.statusLabel</span>
+                    <span class="label @cell.statusClass" title="Environment state reported by the CD script">
+                      <i class="octicon @CDViews.environmentStatusIcon(cell.statusLabel)" style="color: inherit;"></i> @cell.statusLabel
+                    </span>
                     <div class="muted" style="margin-top: 4px;">no state reported</div>
                   } else {
                     <div style="margin-bottom: 4px; white-space: normal;">
-                      <span class="label @cell.statusClass" title="Environment state reported by the CD script">@cell.statusLabel</span>
+                      <span class="label @cell.statusClass" title="Environment state reported by the CD script">
+                        <i class="octicon @CDViews.environmentStatusIcon(cell.statusLabel)" style="color: inherit;"></i> @cell.statusLabel
+                      </span>
                       @for(css <- cell.healthClass; health <- cell.healthLabel){
-                        <span class="label @css" title="Health reported by the CD script">Health: @health</span>
+                        <span class="@CDViews.iconTextClass(css)" style="margin-left: 5px;" title="Health: @health" aria-label="Health: @health">
+                          <i class="octicon @CDViews.healthIcon(health)" style="color: inherit;"></i><span class="sr-only">Health: @health</span>
+                        </span>
                       }
                       @for(label <- cell.verificationLabel; css <- cell.verificationClass){
-                        <span class="label @css" title="Verification status of the deployed artifact">Checks: @label</span>
+                        <span class="@CDViews.iconTextClass(css)" style="margin-left: 5px;" title="Checks: @label" aria-label="Checks: @label">
+                          <i class="octicon @CDViews.verificationIcon(label)" style="color: inherit;"></i><span class="sr-only">Checks: @label</span>
+                        </span>
                       }
-                    </div>
-                    <div style="margin-bottom: 4px; white-space: normal;">
-                      <span class="label @cell.comparisonClass" title="Commit graph comparison with integration ref @row.target.integrationRef; not an affected-app count">vs @row.target.integrationRef: @cell.comparisonLabel</span>
+                      <span class="@CDViews.iconTextClass(cell.comparisonClass)" style="margin-left: 5px;" title="vs @row.target.integrationRef: @cell.comparisonLabel" aria-label="vs @row.target.integrationRef: @cell.comparisonLabel">
+                        <i class="octicon @CDViews.comparisonIcon(cell.comparisonLabel)" style="color: inherit;"></i><span class="sr-only">vs @row.target.integrationRef: @cell.comparisonLabel</span>
+                      </span>
                     </div>
                     @for(label <- cell.artifactLabel){
                       <div style="margin-top: 4px;"><strong>@label</strong></div>
@@ -93,7 +97,9 @@
                       </div>
                     }
                     @for(date <- cell.observedAt){
-                      <div class="muted" title="@datetime(date)">@datetimeAgo(date)</div>
+                      <div class="muted" style="font-size: 12px;">
+                        <time datetime="@CDViews.isoInstant(date)" title="@datetime(date)">@datetime(date) <span class="muted">(@datetimeAgo(date))</span></time>
+                      </div>
                     }
                   }
                 </td>
@@ -103,7 +109,9 @@
                   case Some(artifact) => {
                     <div>
                       <strong>@artifact.label</strong>
-                      <span class="label @artifact.verificationClass">@artifact.verificationLabel</span>
+                      <span class="@CDViews.iconTextClass(artifact.verificationClass)" style="margin-left: 4px;" title="@artifact.verificationLabel" aria-label="Verification: @artifact.verificationLabel">
+                        <i class="octicon @CDViews.verificationIcon(artifact.verificationLabel)" style="color: inherit;"></i><span class="sr-only">@artifact.verificationLabel</span>
+                      </span>
                     </div>
                     <div class="monospace muted" title="@artifact.artifactId">@artifact.compactId</div>
                     <div class="muted">commit @artifact.shortSha</div>
@@ -116,18 +124,28 @@
                   }
                 }
               </td>
-              <td><span class="label @row.statusClass">@row.statusLabel</span></td>
+              <td>
+                <span class="label @row.statusClass" title="@row.statusTitle">
+                  <i class="octicon @CDViews.statusIconForClass(row.statusClass)" style="color: inherit;"></i>
+                  @if(row.shortStatusLabel.nonEmpty){@row.shortStatusLabel} else {@row.statusLabel}
+                </span>
+              </td>
             </tr>
           }
         </tbody>
       </table>
-      <p class="muted">
-        <span class="label label-default">Unknown</span> no reported state
-        <span class="label label-info">Latest artifact deployed to all environments</span> latest verified artifact in every environment
-        <span class="label label-success">Latest artifact deployed to &lt;env&gt; only</span> not yet in all environments
-        <span class="label label-info">Verified candidate available</span> verified artifact not reported as deployed
-        <span class="label label-danger">Failed</span> failed verification or deployment
-      </p>
+      <details class="muted" style="margin-top: 8px;">
+        <summary style="cursor: pointer;">How to read this</summary>
+        <p style="margin-top: 6px;">
+          This is a read-only deployment overview: a verified artifact is not a deployment, and each environment shows
+          only state reported by the CD script. The state badge shows Reported state (Deployed, Pending, Failed,
+          Rolled back or Unknown). Icons next to it show <strong>Health</strong> as reported by the script,
+          <strong>Checks</strong> (verification status of the deployed artifact), and drift
+          <strong>vs the integration ref</strong> computed from the repository commit graph (not an affected-app count).
+          <strong>Latest artifact</strong> is the newest verified artifact registered for the target, not necessarily
+          what is deployed. Hover any icon for its exact value.
+        </p>
+      </details>
     }
   }
 }

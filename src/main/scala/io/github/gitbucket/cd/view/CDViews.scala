@@ -46,7 +46,9 @@ case class TargetRowView(
   latestArtifact: Option[ArtifactSummaryView],
   comparisonLabel: String,
   statusLabel: String,
-  statusClass: String
+  statusClass: String,
+  shortStatusLabel: String = "",
+  statusTitle: String = ""
 )
 
 case class OverviewView(
@@ -302,7 +304,9 @@ object CDViews {
         latestArtifact = latest.map(artifactSummary),
         comparisonLabel = comparisonLabel,
         statusLabel = statusLabel,
-        statusClass = statusClass
+        statusClass = statusClass,
+        shortStatusLabel = targetStatusShortLabel(statusLabel),
+        statusTitle = statusLabel
       )
     }
     OverviewView(environments, rows)
@@ -590,4 +594,132 @@ object CDViews {
   def runTriggerLabel(triggerType: String): String = humanize(triggerType)
 
   def runActionLabel(action: String): String = humanize(action)
+
+  def isoInstant(date: Date): String = date.toInstant.toString
+
+  private def normalized(value: String): String =
+    Option(value).getOrElse("").trim.toLowerCase(java.util.Locale.ROOT)
+
+  def iconTextClass(labelClass: String): String = Option(labelClass).getOrElse("") match {
+    case LabelSuccess => "text-success"
+    case LabelDanger => "text-danger"
+    case LabelWarning => "text-warning"
+    case LabelInfo => "text-info"
+    case _ => "text-muted"
+  }
+
+  def environmentStatusIcon(statusLabel: String): String = normalized(statusLabel) match {
+    case "deployed" | "current" => "octicon-check"
+    case "pending" => "octicon-clock"
+    case "failed" => "octicon-x"
+    case "rolled back" | "rolled_back" => "octicon-reply"
+    case _ => "octicon-question"
+  }
+
+  def healthIcon(healthLabel: String): String = normalized(healthLabel) match {
+    case "healthy" | "ok" | "passing" | "ready" | "up" => "octicon-heart"
+    case "degraded" | "warning" | "warn" | "unhealthy" | "failed" | "error" | "critical" | "down" => "octicon-alert"
+    case _ => "octicon-question"
+  }
+
+  def verificationIcon(statusLabel: String): String = normalized(statusLabel) match {
+    case "verified" => "octicon-verified"
+    case "failed" => "octicon-x"
+    case "pending" => "octicon-clock"
+    case _ => "octicon-question"
+  }
+
+  def comparisonIcon(comparisonLabel: String): String = {
+    val value = normalized(comparisonLabel)
+    if (value.isEmpty || value == "unknown") "octicon-question" else "octicon-git-compare"
+  }
+
+  def operationStatusIcon(statusLabel: String): String = normalized(statusLabel) match {
+    case "succeeded" => "octicon-check"
+    case "failed" => "octicon-x"
+    case "running" | "pending" => "octicon-clock"
+    case "rolled back" => "octicon-reply"
+    case "canceled" => "octicon-circle-slash"
+    case _ => "octicon-question"
+  }
+
+  def runStatusIcon(status: String): String = normalized(runStatusLabel(status)) match {
+    case "success" => "octicon-check"
+    case "failure" => "octicon-x"
+    case "canceled" => "octicon-circle-slash"
+    case "waiting for checks" | "queued" | "running" => "octicon-clock"
+    case _ => "octicon-question"
+  }
+
+  def triggerIcon(triggerType: String): String = normalized(triggerType) match {
+    case CDStatus.TriggerPullRequest => "octicon-git-pull-request"
+    case CDStatus.TriggerPullRequestMerged => "octicon-git-merge"
+    case CDStatus.TriggerRelease => "octicon-tag"
+    case CDStatus.TriggerManual => "octicon-rocket"
+    case CDStatus.TriggerPush => "octicon-git-commit"
+    case _ => "octicon-git-commit"
+  }
+
+  def statusIconForClass(labelClass: String): String = Option(labelClass).getOrElse("") match {
+    case LabelSuccess => "octicon-check"
+    case LabelDanger => "octicon-x"
+    case LabelWarning => "octicon-clock"
+    case LabelInfo => "octicon-info"
+    case _ => "octicon-question"
+  }
+
+  def targetStatusShortLabel(statusLabel: String): String = {
+    val label = Option(statusLabel).getOrElse("").trim
+    label match {
+      case "Verified candidate available" => "Verified candidate"
+      case "Latest artifact deployed to all environments" => "All environments"
+      case "Latest artifact failed verification" => "Verification failed"
+      case "Verification pending" => "Verification pending"
+      case "Verification unknown" => "Verification unknown"
+      case "Deployment failed" => "Deployment failed"
+      case "Environments deployed" => "Deployed"
+      case "State reported" => "State reported"
+      case "Unknown" => "Unknown"
+      case _ if label.startsWith("Latest artifact deployed to ") && label.endsWith(" only") =>
+        val environments = label.stripPrefix("Latest artifact deployed to ").stripSuffix(" only")
+        val pretty = environments.split(",").iterator.map(_.trim).filter(_.nonEmpty)
+          .map(value => if (value.isEmpty) value else s"${value.head.toUpper}${value.tail}")
+          .mkString(", ")
+        s"$pretty only"
+      case other => other
+    }
+  }
+
+  def commitSubject(run: CDRun): String =
+    Option(run.commitMessage).getOrElse("").linesIterator
+      .map(_.trim)
+      .find(_.nonEmpty)
+      .getOrElse("")
+
+  def truncate(value: String, maxLength: Int): String = {
+    val text = Option(value).getOrElse("").trim
+    if (text.length <= maxLength) text
+    else text.take(math.max(0, maxLength - 1)).trim + "…"
+  }
+
+  def runEventSummary(run: CDRun): String = normalized(run.triggerType) match {
+    case CDStatus.TriggerPullRequest | CDStatus.TriggerPullRequestMerged =>
+      val pr = run.pullRequestId.map(id => s"PR #$id").getOrElse("Pull request")
+      val title = run.pullRequestTitle.map(_.trim).filter(_.nonEmpty).map(t => s" \"$t\"").getOrElse("")
+      val target = run.pullRequestTargetBranch.map(_.trim).filter(_.nonEmpty).map(b => s" → $b").getOrElse("")
+      s"$pr$title$target"
+    case CDStatus.TriggerRelease =>
+      val tag = run.releaseTag.getOrElse(run.buildBranch)
+      val name = run.releaseName.map(_.trim).filter(_.nonEmpty).map(n => s" — $n").getOrElse("")
+      s"Release $tag$name"
+    case CDStatus.TriggerManual =>
+      val kind = humanize(run.action)
+      val target = run.targetKey.map(t => s" $t").getOrElse("")
+      val environment = run.environmentKey.map(e => s" → $e").getOrElse("")
+      val reason = run.reason.map(_.trim).filter(_.nonEmpty).map(r => s" — $r").getOrElse("")
+      s"$kind$target$environment$reason"
+    case _ =>
+      val subject = commitSubject(run)
+      if (subject.nonEmpty) s"${run.buildBranch}: $subject" else run.buildBranch
+  }
 }

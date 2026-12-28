@@ -3,6 +3,23 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.8] - 2026-12-28
+
+### Changed
+
+- UI clarity pass (no schema or API changes):
+  - Replaced repeated `Health:`/`Checks:`/`vs <ref>:` text badges with colored Octicon fact icons
+    and tooltips/accessible labels on the overview and target pages; state pills and target status
+    labels also carry icons and compact labels (full wording remains in tooltips).
+  - Moved long explanatory text and legends into collapsed **How to read this** blocks.
+  - Standardized timestamps to `<time datetime="...">` with full absolute date/time plus relative
+    age on overview cells, target cards, artifact/operation rows, runs and run detail; run detail
+    adds a queued/started/finished timeline and duration.
+  - Run list and run detail now show commit subject/author, PR title and target branch, release
+    name, manual reason, trigger icons, target/environment links and artifact context; target cards
+    show the latest recorded operation with run link, and candidate artifact rows show verification
+    summary, verified timestamp and build link.
+
 ## [0.4.7] - 2026-12-23
 
 ### Changed
