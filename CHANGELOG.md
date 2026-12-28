@@ -3,6 +3,26 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.9] - 2026-12-28
+
+### Fixed
+
+- Target detail pages now scope environment state rows to the requested `targetKey`. Previously they
+  found the first repository state matching only the environment name, so targets sharing
+  `sandpit`/`production` could display another target's artifact, note and health/drift values on
+  their detail page (while the overview and API were already target-scoped).
+
+### Changed
+
+- Overview's last column is renamed **Latest artifact rollout** and partial rollouts use info
+  styling plus a detail line explaining other configured environments:
+  - `Sandpit only` + `Production on v2.0.2` when production is deployed on an older artifact;
+  - `Sandpit only` + `Production not reported` when production has no reported state;
+  - `Production failed` / `Production pending` when that environment's state says so;
+  - `All environments` (green) only when every configured environment is on the latest artifact;
+  - `Verified candidate` + `Not reported in any environment` when nowhere is on it yet.
+- No database migration or API changes.
+
 ## [0.4.8] - 2026-12-28
 
 ### Changed

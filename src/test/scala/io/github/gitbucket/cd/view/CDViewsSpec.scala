@@ -29,9 +29,10 @@ class CDViewsSpec extends AnyFunSuite {
     artifactId: Option[String] = Some("sha256:abc"),
     observedSha: Option[String] = Some("abcdef1234567890"),
     status: String = "current",
-    observedAt: Option[Date] = Some(now)
+    observedAt: Option[Date] = Some(now),
+    targetKey: String = "core-be"
   ): CDEnvironmentState =
-    CDEnvironmentState("root", "repo", "core-be", env, artifactId, observedSha, status, Some("healthy"), None, None, observedAt, now, None)
+    CDEnvironmentState("root", "repo", targetKey, env, artifactId, observedSha, status, Some("healthy"), None, None, observedAt, now, None)
 
   private val unknownCompare: (String, String) => CDCompare.Result = (_, _) => CDCompare.Unknown
 
@@ -448,7 +449,136 @@ class CDViewsSpec extends AnyFunSuite {
     val row = view.rows.head
     assert(row.statusLabel == "Verified candidate available")
     assert(row.shortStatusLabel == "Verified candidate")
-    assert(row.statusTitle == row.statusLabel)
+    assert(row.statusDetail.contains("Not reported in any environment"))
+    assert(row.statusTitle == "Verified candidate available — Not reported in any environment")
+  }
+
+  test("overview rollout wording distinguishes older deployed environments from unreported ones") {
+    val current = artifact(id = "sha256:current", label = Some("v2.0.5"))
+    val old = artifact(id = "sha256:old", sha = "1111111111111111", label = Some("v2.0.2"), createdAt = older)
+    val olderProduction = state(env = "production", artifactId = Some("sha256:old"), observedSha = Some("1111111111111111"))
+
+    val partial = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = Seq(state(env = "sandpit", artifactId = Some("sha256:current"), observedSha = Some("abcdef1234567890")), olderProduction),
+      artifactsByTarget = Map("core-be" -> Seq(old, current)),
+      compare = unknownCompare
+    ).rows.head
+    assert(partial.statusLabel == "Latest artifact deployed to sandpit only")
+    assert(partial.shortStatusLabel == "Sandpit only")
+    assert(partial.statusClass == CDViews.LabelInfo)
+    assert(partial.statusDetail.contains("Production on v2.0.2"))
+    assert(partial.statusTitle == "Latest artifact deployed to sandpit only — Production on v2.0.2")
+
+    val coreFe = target(key = "core-fe")
+    val unreported = CDViews.overview(
+      targets = Seq(coreFe),
+      environmentsByTarget = Map("core-fe" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = Seq(state(
+        targetKey = "core-fe",
+        env = "sandpit",
+        artifactId = Some("sha256:current"),
+        observedSha = Some("abcdef1234567890"),
+        status = "deployed"
+      )),
+      artifactsByTarget = Map("core-fe" -> Seq(current)),
+      compare = unknownCompare
+    ).rows.head
+    assert(unreported.statusLabel == "Latest artifact deployed to sandpit only")
+    assert(unreported.statusClass == CDViews.LabelInfo)
+    assert(unreported.statusDetail.contains("Production not reported"))
+
+    val allDeployed = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = Seq(
+        state(env = "sandpit", artifactId = Some("sha256:current"), observedSha = Some("abcdef1234567890")),
+        state(env = "production", artifactId = Some("sha256:current"), observedSha = Some("abcdef1234567890"))
+      ),
+      artifactsByTarget = Map("core-be" -> Seq(current)),
+      compare = unknownCompare
+    ).rows.head
+    assert(allDeployed.statusLabel == "Latest artifact deployed to all environments")
+    assert(allDeployed.shortStatusLabel == "All environments")
+    assert(allDeployed.statusClass == CDViews.LabelSuccess)
+    assert(allDeployed.statusDetail.isEmpty)
+
+    val failedProduction = state(
+      env = "production",
+      artifactId = Some("sha256:old"),
+      observedSha = Some("1111111111111111"),
+      status = "failed"
+    )
+    val failed = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = Seq(
+        state(env = "sandpit", artifactId = Some("sha256:current"), observedSha = Some("abcdef1234567890")),
+        failedProduction
+      ),
+      artifactsByTarget = Map("core-be" -> Seq(old, current)),
+      compare = unknownCompare
+    ).rows.head
+    assert(failed.statusDetail.contains("Production failed"))
+
+    val candidate = CDViews.overview(
+      targets = Seq(target()),
+      environmentsByTarget = Map("core-be" -> Seq("sandpit", "production")),
+      environments = Seq("sandpit", "production"),
+      states = Nil,
+      artifactsByTarget = Map("core-be" -> Seq(current)),
+      compare = unknownCompare
+    ).rows.head
+    assert(candidate.statusDetail.contains("Not reported in any environment"))
+  }
+
+  test("detail scopes environment state to the requested target only") {
+    val ownArtifact = artifact(id = "sha256:own", label = Some("fe-v1")).copy(targetKey = "core-fe")
+    val foreignSandpit = state(
+      targetKey = "core-be",
+      env = "sandpit",
+      artifactId = Some("sha256:foreign"),
+      observedSha = Some("2222222222222222"),
+      status = "deployed"
+    )
+    val foreignProduction = state(
+      targetKey = "core-be",
+      env = "production",
+      artifactId = Some("sha256:foreign"),
+      observedSha = Some("2222222222222222"),
+      status = "deployed"
+    )
+    val ownSandpit = state(
+      targetKey = "core-fe",
+      env = "sandpit",
+      artifactId = Some("sha256:own"),
+      observedSha = Some("abcdef1234567890"),
+      status = "deployed"
+    )
+    val view = CDViews.detail(
+      target = target(key = "core-fe", integrationRef = "sandpit"),
+      targetEnvironments = Seq("sandpit", "production"),
+      targetStates = Seq(foreignSandpit, foreignProduction, ownSandpit),
+      artifacts = Seq(ownArtifact),
+      verifications = Nil,
+      operations = Nil,
+      compare = unknownCompare
+    )
+    val sandpit = view.environments.find(_.environment == "sandpit").get
+    val production = view.environments.find(_.environment == "production").get
+    assert(sandpit.artifactId.contains("sha256:own"))
+    assert(sandpit.statusLabel == "Deployed")
+    assert(sandpit.verificationLabel.contains("Verified"))
+    assert(!production.isKnown)
+    assert(production.statusLabel == "Unknown")
+    assert(production.artifactId.isEmpty)
+    assert(production.artifactLabel.isEmpty)
+    assert(view.artifacts.head.deployedIn == Seq("sandpit"))
   }
 
   test("run helpers derive commit subject, truncated summaries and human event context") {

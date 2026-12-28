@@ -38,7 +38,7 @@
               <th style="min-width: 190px;">@environment</th>
             }
             <th style="min-width: 180px;">Latest artifact</th>
-            <th>Status</th>
+            <th style="min-width: 160px;">Latest artifact rollout</th>
           </tr>
         </thead>
         <tbody>
@@ -129,6 +129,9 @@
                   <i class="octicon @CDViews.statusIconForClass(row.statusClass)" style="color: inherit;"></i>
                   @if(row.shortStatusLabel.nonEmpty){@row.shortStatusLabel} else {@row.statusLabel}
                 </span>
+                @for(detail <- row.statusDetail){
+                  <div class="muted" style="margin-top: 4px;">@detail</div>
+                }
               </td>
             </tr>
           }

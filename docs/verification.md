@@ -5,7 +5,7 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Automated tests
 
-- Unit/H2 suite: **77 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
+- Unit/H2 suite: **79 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
   dependencies use Testcontainers 1.21.4 (Docker API 1.44-compatible) with `testcontainers-scala`
   0.43.0.
 - Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
@@ -19,8 +19,25 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.8**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.9**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.9
+
+- **Cross-target isolation + rollout wording smoke (14 checks):** with two targets sharing
+  `sandpit`/`production` (`core-be` and `core-fe`, where `core-be` sorts first), the `core-fe`
+  target detail page shows only its own `fe-v1`/`fe-core-fe-1` artifact in sandpit and
+  `no deployment state reported` in production; it contains no `v2.0.5`, `v2.0.4` or `bae506bb`
+  state leaked from `core-be`.
+- Overview header is `Latest artifact rollout` (no old `<th>Status</th>`); `core-be` shows
+  `Production on v2.0.4` before promotion, `core-fe` shows `Production not reported`, and after
+  manual promotion `core-be` becomes `All environments` while `core-fe` remains `Sandpit only` +
+  `Production not reported`.
+- Run/token regression checks continue to pass (failed/success/cancel/manual run tokens deleted,
+  active token accepted while running, manual token survives until revoked, workers alive).
+- Unit tests cover target-scoped detail state isolation, rollout detail wording (`Production on
+  v2.0.2`, `Production not reported`, `Production failed`, `Not reported in any environment`),
+  info styling for partial rollout and tooltip titles.
 
 ### 0.4.8
 

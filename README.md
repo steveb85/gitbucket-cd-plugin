@@ -42,7 +42,7 @@ Requirements:
 
 Install:
 
-1. Download `gitbucket-cd-plugin-0.4.8.jar` from
+1. Download `gitbucket-cd-plugin-0.4.9.jar` from
    [the releases page](https://github.com/steveb85/gitbucket-cd-plugin/releases).
 2. Copy the JAR into `GITBUCKET_HOME/plugins/`. If using the CI plugin too, copy
    `gitbucket-ci-plugin-1.13.5.jar` alongside it.
@@ -69,7 +69,7 @@ Install:
 
 | Plugin version | GitBucket version | Notes |
 |----------------|-------------------|-------|
-| 0.4.x (current 0.4.8) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
+| 0.4.x (current 0.4.9) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
 
 See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/verification.md](docs/verification.md)
 for the test/smoke coverage recorded for each release.
@@ -237,13 +237,14 @@ its own menu entry.
 - `/:owner/:repository/deployments` — **Deployments** overview matrix: release labels primary,
   compact artifact IDs/commits, reported state pills plus colored Octicon fact icons (health,
   checks, commit drift vs the integration ref) with tooltips/accessible labels, latest reported
-  artifact and compact target status. Explanations and the legend live under a collapsed
-  **“How to read this”** block.
-- `/:owner/:repository/deployments/:target` — target/environment cards with deployed/previous
-  artifact, fact icons, observed commit and absolute+relative time, latest recorded operation (with
-  run link when present), candidate artifact chooser showing verification summary/verified time/build
-  link, Promote/Rollback actions, compact artifact/verification history with collapsed evidence,
-  and compact operation history.
+  artifact and **Latest artifact rollout** (compact badge plus detail such as
+  `Production on v2.0.2` or `Production not reported`). Explanations and the legend live under a
+  collapsed **“How to read this”** block.
+- `/:owner/:repository/deployments/:target` — target/environment cards showing only that target's
+  own environment state, with deployed/previous artifact, fact icons, observed commit and
+  absolute+relative time, latest recorded operation (with run link when present), candidate
+  artifact chooser showing verification summary/verified time/build link, Promote/Rollback actions,
+  compact artifact/verification history with collapsed evidence, and compact operation history.
 - `/:owner/:repository/deployments/runs` — **Deployment logs** page: Build-style run history with
   status/trigger icons, badges, commit subject and author, branch/PR title/release name, target
   links, artifact/reason context, absolute+relative timestamps, duration, logs/cancel/retry and
@@ -456,11 +457,11 @@ CD_URL="$CD_API_URL" CD_SERVICE_TOKEN="$CD_REPORT_TOKEN" \
 
 ## Coexistence with the CI plugin
 
-| | CI plugin (1.13.5) | CD plugin (0.4.8) |
+| | CI plugin (1.13.5) | CD plugin (0.4.9) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.8.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.9.jar` |
 | Tables | `CI_*` | `CD_*` |
 | Repository menu | Build (`/build`) | Deployments (`/deployments`), Deployment logs (`/deployments/runs`) |
 | Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
@@ -482,7 +483,7 @@ because CD workspaces are checked out with a native `git` process rather than JG
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.4.8.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.9.jar
 ```
 
 Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip them with:
@@ -498,6 +499,10 @@ GitHub Actions runs `sbt test` and `sbt assembly` on Java 17 and 25. See
 
 See [CHANGELOG.md](CHANGELOG.md).
 
+- **0.4.9** — fix target detail pages showing another target's environment state when targets
+  share environment names (states are now scoped by target key); rename overview **Status** to
+  **Latest artifact rollout** with detail lines such as `Production on v2.0.2` versus
+  `Production not reported`; use info styling for partial rollouts. No schema or API changes.
 - **0.4.8** — UI clarity pass: colored Octicon fact icons with tooltips replace repeated
   health/checks/drift text badges, explanatory text moves into collapsed **How to read this**
   blocks, timestamps show absolute date/time plus relative age, run list/detail show commit subject

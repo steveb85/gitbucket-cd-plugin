@@ -48,7 +48,8 @@ case class TargetRowView(
   statusLabel: String,
   statusClass: String,
   shortStatusLabel: String = "",
-  statusTitle: String = ""
+  statusTitle: String = "",
+  statusDetail: Option[String] = None
 )
 
 case class OverviewView(
@@ -297,6 +298,8 @@ object CDViews {
         .map(sha => compare(sha, target.integrationRef).label)
         .getOrElse(CDCompare.Unknown.label)
       val (statusLabel, statusClass) = targetStatus(latest, targetEnvironments, targetStates)
+      val rolloutDetail = targetRolloutDetail(latest, targetEnvironments, targetStates, targetArtifacts)
+      val statusTitle = rolloutDetail.map(detail => s"$statusLabel — $detail").getOrElse(statusLabel)
 
       TargetRowView(
         target = target,
@@ -306,7 +309,8 @@ object CDViews {
         statusLabel = statusLabel,
         statusClass = statusClass,
         shortStatusLabel = targetStatusShortLabel(statusLabel),
-        statusTitle = statusLabel
+        statusTitle = statusTitle,
+        statusDetail = rolloutDetail
       )
     }
     OverviewView(environments, rows)
@@ -321,19 +325,20 @@ object CDViews {
     operations: Seq[CDOperation],
     compare: (String, String) => CDCompare.Result
   ): TargetDetailView = {
+    val targetScopedStates = targetStates.filter(_.targetKey == target.targetKey)
     val environments = targetEnvironments.map { environment =>
       environmentStateView(
         target,
         environment,
-        targetStates.find(_.environmentKey == environment),
+        targetScopedStates.find(_.environmentKey == environment),
         artifacts,
         compare
       )
     }
     val verificationsByArtifact = verifications.groupBy(_.artifactId)
     val deployedInByArtifact = targetEnvironments.map { environment =>
-      environment -> targetStates
-        .find(s => s.targetKey == target.targetKey && s.environmentKey == environment)
+      environment -> targetScopedStates
+        .find(_.environmentKey == environment)
         .flatMap(_.artifactId)
     }.flatMap { case (environment, artifactId) =>
       artifactId.map(_ -> environment)
@@ -468,6 +473,63 @@ object CDViews {
     )
   }
 
+  private def capitalizeValue(value: String): String =
+    if (value.isEmpty) value else s"${value.head.toUpper}${value.tail}"
+
+  private def rolloutEnvironmentDetail(
+    environment: String,
+    states: Seq[CDEnvironmentState],
+    artifacts: Seq[CDArtifact]
+  ): String = {
+    val displayEnvironment = capitalizeValue(environment)
+    states.find(_.environmentKey == environment) match {
+      case None =>
+        s"$displayEnvironment not reported"
+      case Some(state) =>
+        val stateStatus = Option(state.status).getOrElse("").trim.toLowerCase
+        if (stateStatus == CDStatus.DeploymentFailed) {
+          s"$displayEnvironment failed"
+        } else if (stateStatus == CDStatus.DeploymentPending) {
+          s"$displayEnvironment pending"
+        } else {
+          state.artifactId match {
+            case Some(id) =>
+              val label = artifacts.find(_.artifactId == id).map(artifactLabel).getOrElse(displayArtifactLabel(id, None))
+              s"$displayEnvironment on $label"
+            case None =>
+              s"$displayEnvironment no artifact reported"
+          }
+        }
+    }
+  }
+
+  private def targetRolloutDetail(
+    latest: Option[CDArtifact],
+    targetEnvironments: Seq[String],
+    states: Seq[CDEnvironmentState],
+    artifacts: Seq[CDArtifact]
+  ): Option[String] = {
+    latest.flatMap { artifact =>
+      if (artifact.verificationStatus.trim.toLowerCase == CDStatus.Verified) {
+        val deployedTo = targetEnvironments.filter { environment =>
+          states.exists(state =>
+            state.environmentKey == environment && state.artifactId.contains(artifact.artifactId)
+          )
+        }
+        if (deployedTo.isEmpty) {
+          Some("Not reported in any environment")
+        } else if (deployedTo.size == targetEnvironments.size) {
+          None
+        } else {
+          val others = targetEnvironments.filterNot(deployedTo.contains)
+          Some(others.map(environment => rolloutEnvironmentDetail(environment, states, artifacts)).mkString(", "))
+        }
+      } else {
+        None
+      }
+    }
+  }
+
   private def targetStatus(
     latest: Option[CDArtifact],
     targetEnvironments: Seq[String],
@@ -487,7 +549,7 @@ object CDViews {
             } else if (deployedTo.size == targetEnvironments.size) {
               ("Latest artifact deployed to all environments", LabelSuccess)
             } else {
-              (s"Latest artifact deployed to ${deployedTo.mkString(", ")} only", LabelSuccess)
+              (s"Latest artifact deployed to ${deployedTo.mkString(", ")} only", LabelInfo)
             }
           case CDStatus.VerificationFailed => ("Latest artifact failed verification", LabelDanger)
           case CDStatus.VerificationPending => ("Verification pending", LabelWarning)
