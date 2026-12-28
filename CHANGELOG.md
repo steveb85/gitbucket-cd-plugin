@@ -3,6 +3,31 @@
 All notable changes to `gitbucket-cd-plugin` are recorded here. Version numbers match the plugin
 version and `build.sbt`.
 
+## [0.4.11] - 2026-12-28
+
+### Performance
+
+- Reworked `CDCompare` to avoid full-history JGit walks on the Deployments overview:
+  - Fast native-git path (`git merge-base` + `git rev-list --left-right --count`, 15s timeout,
+    safe argument-list `ProcessBuilder`) with an optimized JGit fallback when git is unavailable
+    or fails.
+  - Equal resolved commits short-circuit to `Counts(0, 0)` without a walk.
+  - Optimized JGit fallback uses `RevWalk.setRetainBody(false)`, ancestry checks
+    (`isMergedInto`), and `MERGE_BASE` filtering instead of building a full-history `HashSet`.
+- Added `CDCompare.session(repositoryDir)` for per-page use: opens the repo and resolves each
+  SHA/ref once per page, memoizes page results, and closes the repository.
+- Added a bounded process-wide commit-graph cache keyed by repository path + resolved commit OIDs
+  (so branch moves produce a new key automatically). Reopening the overview page reuses prior
+  comparison results instead of re-walking history.
+- No schema, API or UI changes.
+
+### Tests
+
+- Added shared-cache test: fixed commits reuse cached results across sessions, moving the branch
+  recomputes, and equal commits bypass graph computation. Native git path verified in the
+  `gitbucket-cd-smoke:git` image (git 2.34.1) and JGit fallback verified in the no-git test image;
+  both pass the 87-test suite.
+
 ## [0.4.10] - 2026-12-28
 
 ### Added

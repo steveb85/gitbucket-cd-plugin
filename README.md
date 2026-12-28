@@ -42,7 +42,7 @@ Requirements:
 
 Install:
 
-1. Download `gitbucket-cd-plugin-0.4.10.jar` from
+1. Download `gitbucket-cd-plugin-0.4.11.jar` from
    [the releases page](https://github.com/steveb85/gitbucket-cd-plugin/releases).
 2. Copy the JAR into `GITBUCKET_HOME/plugins/`. If using the CI plugin too, copy
    `gitbucket-ci-plugin-1.13.5.jar` alongside it.
@@ -69,7 +69,7 @@ Install:
 
 | Plugin version | GitBucket version | Notes |
 |----------------|-------------------|-------|
-| 0.4.x (current 0.4.10) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
+| 0.4.x (current 0.4.11) | 4.48.x (verified 4.48.0) | Scala 2.13.18, sbt 1.12.15, Java 17+ (CI also tests Java 25), native `git` required |
 
 See [CHANGELOG.md](CHANGELOG.md) for release history and [docs/verification.md](docs/verification.md)
 for the test/smoke coverage recorded for each release.
@@ -464,11 +464,11 @@ CD_URL="$CD_API_URL" CD_SERVICE_TOKEN="$CD_REPORT_TOKEN" \
 
 ## Coexistence with the CI plugin
 
-| | CI plugin (1.13.5) | CD plugin (0.4.10) |
+| | CI plugin (1.13.5) | CD plugin (0.4.11) |
 |-|--------------------|-------------------|
 | Plugin ID | `ci` | `cd` |
 | Scala package | `io.github.gitbucket.ci` | `io.github.gitbucket.cd` |
-| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.10.jar` |
+| JAR | `gitbucket-ci-plugin-1.13.5.jar` | `gitbucket-cd-plugin-0.4.11.jar` |
 | Tables | `CI_*` | `CD_*` |
 | Repository menu | Build (`/build`) | Deployments (`/deployments`), Deployment logs (`/deployments/runs`) |
 | Settings tab | Build (`settings/build`) | Deployments (`settings/deployments`) |
@@ -490,7 +490,7 @@ because CD workspaces are checked out with a native `git` process rather than JG
 ```bash
 sbt test
 sbt assembly
-# -> target/scala-2.13/gitbucket-cd-plugin-0.4.10.jar
+# -> target/scala-2.13/gitbucket-cd-plugin-0.4.11.jar
 ```
 
 Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker; skip them with:
@@ -506,6 +506,11 @@ GitHub Actions runs `sbt test` and `sbt assembly` on Java 17 and 25. See
 
 See [CHANGELOG.md](CHANGELOG.md).
 
+- **0.4.11** — deployment overview performance: `CDCompare` now uses fast native `git
+  merge-base`/`rev-list --left-right --count` (15s timeout, JGit fallback) instead of repeated
+  full-history JGit walks, resolves each commit/ref once per page, and caches immutable comparison
+  results in a bounded process-wide cache keyed by repository + resolved commit OIDs; equal
+  commits short-circuit without a walk. No schema, API or UI changes.
 - **0.4.10** — readable drift and artifact wording: explicit branch drift
   (`1 commit behind branch staging`), new **Environment drift** comparison using source commits
   (`Production matches Sandpit`, behind/ahead/diverged/not comparable), **Newest artifact**

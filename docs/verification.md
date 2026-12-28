@@ -5,7 +5,7 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Automated tests
 
-- Unit/H2 suite: **86 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
+- Unit/H2 suite: **87 tests** (`sbt test`). The CI plugin fork has 47 tests, 1 canceled. Test
   dependencies use Testcontainers 1.21.4 (Docker API 1.44-compatible) with `testcontainers-scala`
   0.43.0.
 - Container-backed `MigrationSpec` MySQL/PostgreSQL tests require Docker. Skip them with:
@@ -19,8 +19,20 @@ stays focused on installation and usage; details of individual verification runs
 
 ## Smoke tests
 
-Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.10**,
+Smoke environment: GitBucket **4.48.0**, GitBucket CI plugin **1.13.5** + CD plugin **0.4.11**,
 native `git 2.34.1` in the GitBucket image, `-Xmx1g`, `allow_anonymous_access=false`.
+
+### 0.4.11
+
+- **Comparison performance smoke (14 checks):** the existing 0.4.10 smoke suite (overview/target
+  wording, cross-target isolation, manual promotion, run/token lifecycle, workers) passes with the
+  native-git comparison session/cache. The smoke container has native `git 2.34.1`, so the fast
+  path is exercised on page render.
+- **Comparison tests (87 total):** shared cache reuses fixed commit pairs across sessions, moving
+  the branch resolves to a new OID and recomputes, equal commits short-circuit without a graph
+  computation; native-git tests pass in the `gitbucket-cd-smoke:git` image and JGit-fallback tests
+  pass in the no-git `eclipse-temurin:17-jdk-jammy` image.
+- No schema, API or UI changes in this release.
 
 ### 0.4.10
 

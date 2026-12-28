@@ -56,6 +56,49 @@ class CDCompareSpec extends AnyFunSuite {
     }
   }
 
+  test("shared comparison cache reuses fixed commits and refreshes when the branch moves") {
+    val dir = Files.createTempDirectory("cd-compare-cache").toFile
+    try {
+      CDCompare.clearSharedCacheForTests()
+      Using.resource(Git.init().setDirectory(dir).setInitialBranch("staging").call()) { git =>
+        def commit(file: String, content: String, message: String): String = {
+          val target = new File(dir, file)
+          Files.write(target.toPath, content.getBytes("UTF-8"))
+          git.add().addFilepattern(file).call()
+          git.commit()
+            .setMessage(message)
+            .setAuthor("Test", "test@example.com")
+            .setCommitter("Test", "test@example.com")
+            .call()
+            .getId
+            .name
+        }
+
+        val first = commit("a.txt", "a", "A")
+        val second = commit("b.txt", "b", "B")
+        assert(CDCompare.compare(dir, first, "staging") == CDCompare.Counts(0, 1, "staging"))
+        assert(CDCompare.graphComputationsForTests == 1)
+
+        // A fresh session still reuses the shared commit-graph cache.
+        assert(CDCompare.compare(dir, first, "staging") == CDCompare.Counts(0, 1, "staging"))
+        assert(CDCompare.graphComputationsForTests == 1)
+
+        // Moving the branch resolves to a new OID, so the comparison is recomputed.
+        commit("c.txt", "c", "C")
+        assert(CDCompare.compare(dir, first, "staging") == CDCompare.Counts(0, 2, "staging"))
+        assert(CDCompare.graphComputationsForTests == 2)
+
+        Using.resource(CDCompare.session(dir)) { session =>
+          assert(session(second, second) == CDCompare.Counts(0, 0, second))
+          assert(CDCompare.graphComputationsForTests == 2)
+        }
+      }
+    } finally {
+      CDCompare.clearSharedCacheForTests()
+      deleteRecursively(dir)
+    }
+  }
+
   test("Counts and Diverged labels describe branch drift explicitly") {
     assert(CDCompare.Counts(0, 0, "staging").label == "Matches branch staging")
     assert(CDCompare.Counts(1, 0, "staging").label == "1 commit ahead of branch staging")

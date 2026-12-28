@@ -16,6 +16,8 @@ import io.github.gitbucket.cd.view.{CDViews, OverviewView, TargetDetailView}
 import org.json4s.jackson.Serialization
 import org.scalatra.forms._
 
+import scala.util.Using
+
 object CDController {
   case class TargetForm(
     targetKey: String,
@@ -485,15 +487,16 @@ class CDController extends ControllerBase
       target.targetKey -> loadCDArtifacts(repository.owner, repository.name, target.targetKey)(session)
     }.toMap
     val repositoryDir = getRepositoryDir(repository.owner, repository.name)
-    val compare = CDCompare.memoized((sha, ref) => CDCompare.compare(repositoryDir, sha, ref))
-    CDViews.overview(
-      targets,
-      environmentsByTarget,
-      environments,
-      states,
-      artifactsByTarget,
-      compare
-    )
+    Using.resource(CDCompare.session(repositoryDir)) { compare =>
+      CDViews.overview(
+        targets,
+        environmentsByTarget,
+        environments,
+        states,
+        artifactsByTarget,
+        compare
+      )
+    }
   }
 
   private def buildDetail(repository: RepositoryInfo, target: CDTarget): TargetDetailView = {
@@ -504,15 +507,16 @@ class CDController extends ControllerBase
     val verifications = loadCDVerifications(repository.owner, repository.name, target.targetKey)(session)
     val operations = loadCDOperations(repository.owner, repository.name, target.targetKey)(session)
     val repositoryDir = getRepositoryDir(repository.owner, repository.name)
-    val compare = CDCompare.memoized((sha, ref) => CDCompare.compare(repositoryDir, sha, ref))
-    CDViews.detail(
-      target,
-      environments,
-      states,
-      artifacts,
-      verifications,
-      operations,
-      compare
-    )
+    Using.resource(CDCompare.session(repositoryDir)) { compare =>
+      CDViews.detail(
+        target,
+        environments,
+        states,
+        artifacts,
+        verifications,
+        operations,
+        compare
+      )
+    }
   }
 }
